@@ -1,7 +1,11 @@
-import { Handler } from '@netlify/functions';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { getStore } from '@netlify/blobs';
+import { withBlobDatabase } from '../../server/blobDatabase';
+import { prepareProducts, writeDocument } from '../../server/database';
+
+type ApiEvent = { path: string; httpMethod: string; body: string | null; queryStringParameters: Record<string, string>; rawUrl: string };
 
 type LocalDoc = Record<string, unknown>;
 type LocalDb = Record<string, Record<string, LocalDoc>>;
@@ -66,37 +70,21 @@ function readDb(): LocalDb {
   try {
     return JSON.parse(fs.readFileSync(dbPath, 'utf8')) as LocalDb;
   } catch {
-    return {};
+    throw new Error('旧数据库读取失败，已停止迁移以防覆盖');
   }
 }
 
-function writeDb(db: LocalDb) {
-  fs.writeFileSync(getDbPath(), JSON.stringify(db, null, 2), 'utf8');
-}
-
-function ensureDb() {
-  const db = readDb();
+function ensureDb(db: LocalDb) {
   db.users ||= {};
   db.customers ||= {};
-  db.products ||= {};
-
-  let changed = false;
   for (const preset of presetUsers) {
-    if (!db.users[preset.uid]) {
-      db.users[preset.uid] = {
-        uid: preset.uid,
-        email: preset.email,
-        displayName: preset.displayName,
-        isAdmin: preset.isAdmin === true,
-        approved: true,
-        createdAt: nowTimestamp(),
-        lastLoginAt: nowTimestamp(),
-      };
-      changed = true;
-    }
+    db.users[preset.uid] ||= {
+      uid: preset.uid, email: preset.email, displayName: preset.displayName,
+      isAdmin: preset.isAdmin === true, approved: true,
+      createdAt: nowTimestamp(), lastLoginAt: nowTimestamp(),
+    };
   }
-  if (changed) writeDb(db);
-  return db;
+  prepareProducts(db);
 }
 
 function normalizeFilterValue(value: unknown) {
@@ -175,14 +163,52 @@ async function handleTencentProxy(body: Record<string, unknown>) {
   return json(response.ok ? 200 : response.status, result.Response || result);
 }
 
-export const handler: Handler = async (event) => {
+// Native Functions API supplies the full Blobs runtime context, including
+// the uncached endpoint required for strong reads (the old Lambda adapter does not).
+export default async function handler(request: Request) {
+  const url = new URL(request.url);
+  const event: ApiEvent = {
+    path: url.pathname, httpMethod: request.method,
+    body: ['GET', 'HEAD'].includes(request.method) ? null : await request.text(),
+    queryStringParameters: Object.fromEntries(url.searchParams), rawUrl: request.url,
+  };
+  const result = await handleApiEvent(event);
+  return new Response(result.body, { status: result.statusCode, headers: result.headers });
+}
+
+async function handleApiEvent(event: ApiEvent) {
+  try {
+    const route = getRoute(event);
+    if (route === 'tencent-proxy' && event.httpMethod === 'POST') {
+      return await handleTencentProxy(JSON.parse(event.body || '{}'));
+    }
+    const store = getStore({ name: 'fairino-contract-db', consistency: 'strong' });
+    return await withBlobDatabase({
+      getWithMetadata: async (key, options) => {
+        const current = await store.getWithMetadata(key, options);
+        if (!current) return null;
+        if (!current.etag) throw new Error('持久存储未返回版本，已停止写入以防覆盖');
+        return { data: current.data as LocalDb, etag: current.etag };
+      },
+      setJSON: (key, data, options) => store.setJSON(key, data, options),
+    }, db => {
+      ensureDb(db);
+      return handleDatabaseEvent(event, db);
+    }, readDb);
+  } catch (error) {
+    console.error('Persistent database error:', error);
+    return json(503, { error: error instanceof Error ? error.message : '持久化存储暂不可用，请重试' });
+  }
+}
+
+function handleDatabaseEvent(event: ApiEvent, db: LocalDb) {
   const route = getRoute(event);
   const body = event.body ? JSON.parse(event.body) as Record<string, unknown> : {};
 
   if (route === 'health') {
     return json(200, {
       ok: true,
-      mode: 'netlify-function-local-json',
+      mode: 'netlify-blobs-persistent',
       time: new Date().toISOString(),
     });
   }
@@ -193,7 +219,6 @@ export const handler: Handler = async (event) => {
     const preset = presetUsers.find(user => user.email === email && user.password === password);
     if (!preset) return json(401, { success: false, message: '账号或密码错误' });
 
-    const db = ensureDb();
     const existing = Object.values(db.users).find(user => user.email === email);
     db.users[preset.uid] = {
       ...existing,
@@ -205,7 +230,6 @@ export const handler: Handler = async (event) => {
       createdAt: existing?.createdAt || nowTimestamp(),
       lastLoginAt: nowTimestamp(),
     };
-    writeDb(db);
     return json(200, { success: true, user: db.users[preset.uid], token: `local_${preset.uid}` });
   }
 
@@ -214,7 +238,6 @@ export const handler: Handler = async (event) => {
     const password = String(body.password || '');
     if (!email || !password) return json(400, { success: false, message: '邮箱和密码不能为空' });
 
-    const db = ensureDb();
     const existing = Object.values(db.users).find(user => user.email === email);
     if (existing) return json(409, { success: false, message: '该邮箱已注册，请直接登录' });
 
@@ -228,17 +251,16 @@ export const handler: Handler = async (event) => {
       createdAt: nowTimestamp(),
       lastLoginAt: nowTimestamp(),
     };
-    writeDb(db);
     return json(200, { success: true, user: db.users[uid], token: `local_${uid}` });
   }
 
   if (route.startsWith('db/')) {
     const collection = route.split('/')[1];
-    const db = ensureDb();
     db[collection] ||= {};
 
     if (event.httpMethod === 'GET') {
-      const { path: _path, _docId, ...filters } = event.queryStringParameters || {};
+      const { _docId, ...filters } = event.queryStringParameters || {};
+      delete filters.path;
       if (_docId) {
         const doc = db[collection][_docId];
         return doc ? json(200, doc) : json(404, { error: 'Not found' });
@@ -248,29 +270,19 @@ export const handler: Handler = async (event) => {
 
     if (event.httpMethod === 'POST') {
       const id = String(body.docId || `${collection}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`);
-      const incoming = (body.data || {}) as LocalDoc;
-      const existing = db[collection][id] || {};
-      const now = nowTimestamp();
-      db[collection][id] = {
-        ...existing,
-        ...incoming,
-        id: incoming.id || existing.id || id,
-        createdAt: existing.createdAt || incoming.createdAt || now,
-        updatedAt: now,
-      };
-      writeDb(db);
+      try {
+        writeDocument(db, collection, id, (body.data || {}) as LocalDoc, nowTimestamp());
+      } catch (error) {
+        return json(409, { error: error instanceof Error ? error.message : '保存失败' });
+      }
       return json(200, { success: true, id, data: db[collection][id] });
     }
   }
 
-  if (route === 'tencent-proxy' && event.httpMethod === 'POST') {
-    return handleTencentProxy(body);
-  }
-
   return json(404, { error: 'Not found', route });
-};
+}
 
-function getRoute(event: Parameters<Handler>[0]) {
+function getRoute(event: ApiEvent) {
   const queryRoute = event.queryStringParameters?.path;
   if (queryRoute) return String(queryRoute).replace(/^\/+/, '');
 

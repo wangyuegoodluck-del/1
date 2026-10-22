@@ -3,6 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
+import { prepareProducts, writeDocument } from './server/database';
 
 const presetUsers = [
   {
@@ -50,7 +51,7 @@ function nowTimestamp() {
 }
 
 function getLocalDbPath() {
-  return path.join(process.cwd(), '.local-data', 'db.json');
+  return process.env.DATA_FILE || path.join(process.cwd(), '.local-data', 'db.json');
 }
 
 function readLocalDb(): LocalDb {
@@ -61,14 +62,16 @@ function readLocalDb(): LocalDb {
     return JSON.parse(fs.readFileSync(dbPath, 'utf8')) as LocalDb;
   } catch (error) {
     console.error('Local DB read failed:', error);
-    return {};
+    throw error;
   }
 }
 
 function writeLocalDb(db: LocalDb) {
   const dbPath = getLocalDbPath();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  fs.writeFileSync(dbPath, JSON.stringify(db, null, 2), 'utf8');
+  const temporary = `${dbPath}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(db, null, 2), 'utf8');
+  fs.renameSync(temporary, dbPath);
 }
 
 function ensureLocalDb() {
@@ -93,7 +96,9 @@ function ensureLocalDb() {
     }
   }
 
-  if (changed) writeLocalDb(db);
+  const beforeProducts = JSON.stringify(db.products);
+  prepareProducts(db);
+  if (changed || beforeProducts !== JSON.stringify(db.products)) writeLocalDb(db);
   return db;
 }
 
@@ -308,22 +313,12 @@ async function startServer() {
       db[collection] ||= {};
 
       const id = docId || generateDocId(collection);
-      const existing = db[collection][id] || {};
-      const now = nowTimestamp();
-      const incoming = (data || {}) as LocalDoc;
-
-      db[collection][id] = {
-        ...existing,
-        ...incoming,
-        id: incoming.id || existing.id || id,
-        createdAt: existing.createdAt || incoming.createdAt || now,
-        updatedAt: now,
-      };
+      writeDocument(db, collection, id, (data || {}) as LocalDoc, nowTimestamp());
       writeLocalDb(db);
       res.json({ success: true, id, data: db[collection][id] });
     } catch (err) {
       console.error('DB Write Error:', err);
-      res.status(500).json({ error: 'DB Write Error' });
+      res.status(409).json({ error: err instanceof Error ? err.message : 'DB Write Error' });
     }
   });
 

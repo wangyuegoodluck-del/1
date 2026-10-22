@@ -1,7 +1,8 @@
 import { Timestamp } from 'firebase/firestore';
+import type { ContractData } from './contractGenerator';
 import { apiGet, apiSet, apiPoll, deepConvertTimestamps } from './apiDataHub';
 
-const CUSTOMER_HISTORY_SCOPE = (import.meta.env.VITE_CUSTOMER_HISTORY_SCOPE || '').trim();
+const CUSTOMER_HISTORY_SCOPE = (import.meta.env?.VITE_CUSTOMER_HISTORY_SCOPE || '').trim();
 const LOCAL_CUSTOMERS_KEY = 'fairino_customer_memory_backup_v1';
 
 export interface UserProfile {
@@ -35,6 +36,7 @@ export interface CustomerWithMemory {
   id: string;
   userId: string;
   historyScope?: string;
+  pendingSync?: boolean;
   name: string;
   shortName?: string;
   taxId: string;
@@ -57,6 +59,7 @@ export interface PurchaseRecord {
   date: Timestamp;
   products: PurchasedProduct[];
   totalAmount: number;
+  contractData?: ContractData;
 }
 
 export interface PurchasedProduct {
@@ -112,7 +115,7 @@ function readLocalCustomers(): CustomerWithMemory[] {
     const saved = localStorage.getItem(LOCAL_CUSTOMERS_KEY);
     if (!saved) return [];
     const parsed = JSON.parse(saved) as unknown;
-    const customers = Array.isArray(parsed) ? parsed : [];
+    const customers = Array.isArray(parsed) ? parsed.filter(customer => customer && typeof customer.name === 'string') : [];
     return deepConvertTimestamps(customers) as CustomerWithMemory[];
   } catch (error) {
     console.warn('读取本地历史备份失败:', error);
@@ -125,7 +128,7 @@ function writeLocalCustomers(customers: CustomerWithMemory[]) {
   try {
     localStorage.setItem(LOCAL_CUSTOMERS_KEY, JSON.stringify(customers));
   } catch (error) {
-    console.warn('写入本地历史备份失败:', error);
+    throw new Error('本地历史备份失败，请检查浏览器存储空间：' + (error instanceof Error ? error.message : String(error)));
   }
 }
 
@@ -179,9 +182,10 @@ function mergeCustomer(existing: CustomerWithMemory, incoming: CustomerWithMemor
 function mergeCustomerLists(...lists: CustomerWithMemory[][]) {
   const byKey = new Map<string, CustomerWithMemory>();
   lists.flat().forEach((customer) => {
-    const key = customerIdentityKey(customer);
+    const key = `${customer.userId || ''}|${customer.historyScope || ''}|${customerIdentityKey(customer)}`;
     const existing = byKey.get(key);
-    byKey.set(key, existing ? mergeCustomer(existing, customer) : customer);
+    const incomingIsNewer = (customer.updatedAt?.toMillis?.() || 0) >= (existing?.updatedAt?.toMillis?.() || 0);
+    byKey.set(key, existing ? (incomingIsNewer ? mergeCustomer(existing, customer) : mergeCustomer(customer, existing)) : customer);
   });
   return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
@@ -191,42 +195,38 @@ function upsertLocalCustomer(customer: CustomerWithMemory) {
   writeLocalCustomers(mergeCustomerLists(current, [customer]));
 }
 
-function updateLocalPurchaseRecord(customerId: string, record: PurchaseRecord) {
-  const current = readLocalCustomers();
-  const next = current.map((customer) => {
-    if (customer.id !== customerId) return customer;
-    return {
-      ...customer,
-      purchaseHistory: mergePurchaseHistory(customer.purchaseHistory, [record]),
-      updatedAt: Timestamp.now(),
-    };
-  });
-  writeLocalCustomers(next);
-}
-
 function subscribeByPolling<T>(
   fetcher: () => Promise<T>,
   callback: (value: T) => void,
   intervalMs = 10000,
+  onError?: (error: unknown) => void,
 ) {
   let cancelled = false;
+  let fetching = false;
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const fetchOnce = async () => {
+    if (fetching || cancelled) return;
+    fetching = true;
     try {
       const value = await fetcher();
       if (!cancelled) callback(value);
     } catch (error) {
       console.error('API polling failed:', error);
+      if (!cancelled) onError?.(error);
+    } finally {
+      fetching = false;
     }
   };
 
   fetchOnce();
   timer = setInterval(fetchOnce, intervalMs);
+  if (typeof window !== 'undefined') window.addEventListener('fairino-data-changed', fetchOnce);
 
   return () => {
     cancelled = true;
     if (timer) clearInterval(timer);
+    if (typeof window !== 'undefined') window.removeEventListener('fairino-data-changed', fetchOnce);
   };
 }
 
@@ -289,12 +289,36 @@ export function subscribeToUserProfile(uid: string, callback: (profile: UserProf
   }, callback);
 }
 
+async function persistCustomer(customer: CustomerWithMemory) {
+  let backedUp = false;
+  try {
+    upsertLocalCustomer({ ...customer, pendingSync: true });
+    backedUp = true;
+  } catch (error) {
+    console.warn('浏览器历史备份不可用，继续尝试服务器保存:', error);
+  }
+  try {
+    await apiSet('customers', customer.id, { ...customer, pendingSync: false });
+  } catch (error) {
+    throw new Error((backedUp
+      ? '历史已备份到此浏览器，服务器保存失败，将在下次读取时重试：'
+      : '服务器保存失败，本地备份也不可用：') + (error instanceof Error ? error.message : String(error)));
+  }
+  try {
+    upsertLocalCustomer({ ...customer, pendingSync: false });
+  } catch (error) {
+    console.warn('服务器已保存，本地历史备份失败:', error);
+  }
+  return customer.id;
+}
+
 export async function saveCustomerMemory(customer: Omit<CustomerWithMemory, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) {
   const user = requireStoredUser();
-  const id = `cust_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const id = `cust_${encodeURIComponent([user.uid, CUSTOMER_HISTORY_SCOPE, normalizeCustomerKey(customer.taxId) || normalizeCustomerKey(customer.name)].join('|'))}`;
   const now = Timestamp.now();
   const customerData: CustomerWithMemory = {
     ...customer,
+    pendingSync: true,
     id,
     userId: user.uid,
     ...(CUSTOMER_HISTORY_SCOPE ? { historyScope: CUSTOMER_HISTORY_SCOPE } : {}),
@@ -302,13 +326,7 @@ export async function saveCustomerMemory(customer: Omit<CustomerWithMemory, 'id'
     updatedAt: now,
   };
 
-  upsertLocalCustomer(customerData);
-  try {
-    await apiSet('customers', id, customerData);
-  } catch (error) {
-    console.warn('客户已保存到本地历史备份，服务器保存失败:', error);
-  }
-  return id;
+  return persistCustomer(customerData);
 }
 
 function normalizeCustomerKey(value?: string) {
@@ -347,13 +365,14 @@ function mergeDeliveryAddresses(
 
 export async function saveOrUpdateCustomerMemory(customer: Omit<CustomerWithMemory, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) {
   const user = requireStoredUser();
-  const allCustomers = await getCustomersMemory();
+  const allCustomers = await getCustomersMemory().catch(() => readLocalCustomers()
+    .filter(item => customerMatchesCurrentScope(item, user, user.isAdmin)));
   const customerTaxId = normalizeCustomerKey(customer.taxId);
   const customerName = normalizeCustomerKey(customer.name);
   const existing = allCustomers.find(item => {
     const sameTaxId = customerTaxId && normalizeCustomerKey(item.taxId) === customerTaxId;
     const sameName = customerName && normalizeCustomerKey(item.name) === customerName;
-    return sameTaxId || sameName;
+    return sameTaxId || (sameName && (!customerTaxId || !item.taxId));
   });
 
   if (!existing) return saveCustomerMemory(customer);
@@ -364,46 +383,34 @@ export async function saveOrUpdateCustomerMemory(customer: Omit<CustomerWithMemo
     userId: existing.userId || user.uid,
     contacts: mergeContacts(existing.contacts, customer.contacts),
     deliveryAddresses: mergeDeliveryAddresses(existing.deliveryAddresses, customer.deliveryAddresses),
-    purchaseHistory: existing.purchaseHistory || [],
+    purchaseHistory: mergePurchaseHistory(existing.purchaseHistory, customer.purchaseHistory),
+    pendingSync: true,
     ...(CUSTOMER_HISTORY_SCOPE ? { historyScope: CUSTOMER_HISTORY_SCOPE } : {}),
     updatedAt: Timestamp.now(),
     createdAt: existing.createdAt || Timestamp.now(),
   } as CustomerWithMemory;
 
-  upsertLocalCustomer(updatedCustomer);
-  try {
-    await apiSet('customers', existing.id, updatedCustomer);
-  } catch (error) {
-    console.warn('客户已更新到本地历史备份，服务器更新失败:', error);
-  }
-  return existing.id;
+  return persistCustomer(updatedCustomer);
 }
 
 export async function updateCustomerMemory(customerId: string, updates: Partial<CustomerWithMemory>) {
-  requireStoredUser();
-  const localCustomers = readLocalCustomers();
-  const localCustomer = localCustomers.find(customer => customer.id === customerId);
-  if (localCustomer) {
-    upsertLocalCustomer({
-      ...localCustomer,
-      ...updates,
-      updatedAt: Timestamp.now(),
-    });
-  }
-  await apiSet('customers', customerId, {
-    ...updates,
+  const customer = await getCustomerMemory(customerId);
+  if (!customer) throw new Error('Customer not found');
+  await persistCustomer({
+    ...customer, ...updates, id: customer.id, userId: customer.userId,
+    purchaseHistory: mergePurchaseHistory(customer.purchaseHistory, updates.purchaseHistory),
     updatedAt: Timestamp.now(),
   });
 }
 
-export function subscribeToCustomersMemory(callback: (customers: CustomerWithMemory[]) => void) {
+export function subscribeToCustomersMemory(callback: (customers: CustomerWithMemory[]) => void, onError?: (error: unknown) => void) {
   const user = getStoredUser();
   if (!user) {
     callback([]);
     return () => {};
   }
 
-  return subscribeByPolling(() => getCustomersMemory(), callback);
+  return subscribeByPolling(() => getCustomersMemory(), callback, 10000, onError);
 }
 
 export async function getCustomersMemory(): Promise<CustomerWithMemory[]> {
@@ -412,55 +419,52 @@ export async function getCustomersMemory(): Promise<CustomerWithMemory[]> {
   const filters = isAdmin
     ? scopedCustomerFilter()
     : scopedCustomerFilter({ userId: user.uid });
-  const serverCustomers = await apiPoll<CustomerWithMemory>('customers', filters);
   const localCustomers = readLocalCustomers()
     .filter(customer => customerMatchesCurrentScope(customer, user, isAdmin));
+  let serverCustomers: CustomerWithMemory[] = [];
+  try {
+    serverCustomers = await apiPoll<CustomerWithMemory>('customers', filters);
+  } catch (error) {
+    if (localCustomers.length === 0) throw error;
+  }
+  // Restore surviving backups when an older server lost its temporary database,
+  // including pre-upgrade backups that have no pendingSync flag.
+  for (const customer of localCustomers.filter(customer => customer.pendingSync
+    || !serverCustomers.some(server => server.id === customer.id))) {
+    try {
+      await apiSet('customers', customer.id, { ...customer, pendingSync: false });
+      customer.pendingSync = false;
+      upsertLocalCustomer(customer);
+    } catch (error) {
+      customer.pendingSync = true;
+      console.warn('历史备份同步失败，保留待同步数据:', error);
+    }
+  }
   const mergedCustomers = mergeCustomerLists(serverCustomers, localCustomers);
-  if (mergedCustomers.length > 0) writeLocalCustomers(mergedCustomers);
+  // Never replace another account/scope's browser backup with this filtered view.
+  try {
+    writeLocalCustomers(mergeCustomerLists(readLocalCustomers(), mergedCustomers));
+  } catch (error) {
+    console.warn('服务器历史已读取，本地备份不可用:', error);
+  }
   return mergedCustomers;
 }
 
 export async function getCustomerMemory(customerId: string): Promise<CustomerWithMemory | null> {
-  const user = requireStoredUser();
-  try {
-    const customer = await apiGet('customers', customerId) as CustomerWithMemory;
-    const isAdmin = await isCurrentUserAdmin();
-    if (!isAdmin && customer.userId !== user.uid) return null;
-    return customer;
-  } catch {
-    return null;
-  }
+  const customers = await getCustomersMemory();
+  return customers.find(customer => customer.id === customerId) || null;
 }
 
 export async function addPurchaseRecord(customerId: string, record: Omit<PurchaseRecord, 'id'>) {
-  requireStoredUser();
-  const localCustomer = readLocalCustomers().find(customer => customer.id === customerId);
-  let customer = localCustomer;
-  try {
-    customer = await apiGet('customers', customerId) as CustomerWithMemory;
-  } catch (error) {
-    console.warn('服务器客户读取失败，将使用本地历史备份:', error);
-  }
+  const customer = await getCustomerMemory(customerId);
   if (!customer) throw new Error('Customer not found');
-
-  const newRecord: PurchaseRecord = {
-    ...record,
-    id: Date.now().toString(),
-  };
-  const existingHistory = customer.purchaseHistory || [];
-  const withoutSameContract = record.contractNumber
-    ? existingHistory.filter(item => item.contractNumber !== record.contractNumber)
-    : existingHistory;
-
-  updateLocalPurchaseRecord(customerId, newRecord);
-  try {
-    await apiSet('customers', customerId, {
-      purchaseHistory: [...withoutSameContract, newRecord],
-      updatedAt: Timestamp.now(),
-    });
-  } catch (error) {
-    console.warn('合同记录已保存到本地历史备份，服务器保存失败:', error);
-  }
+  await persistCustomer({
+    ...customer,
+    purchaseHistory: mergePurchaseHistory(customer.purchaseHistory, [{
+      ...record, id: `${Date.now()}_${Math.random().toString(36).slice(2)}`,
+    }]),
+    updatedAt: Timestamp.now(),
+  });
 }
 
 export async function exportContractDataCSV() {
@@ -507,8 +511,8 @@ export async function getCatalogProducts(): Promise<CatalogProduct[]> {
   return apiPoll<CatalogProduct>('products', { isActive: true });
 }
 
-export function subscribeToCatalogProducts(callback: (products: CatalogProduct[]) => void) {
-  return subscribeByPolling(async () => apiPoll<CatalogProduct>('products', { isActive: true }), callback);
+export function subscribeToCatalogProducts(callback: (products: CatalogProduct[]) => void, onError?: (error: unknown) => void) {
+  return subscribeByPolling(getCatalogProducts, callback, 10000, onError);
 }
 
 export async function addCatalogProduct(product: Omit<CatalogProduct, 'id' | 'createdAt' | 'updatedAt'>) {

@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Lock, X, User, LogOut, Settings, Shield, Users, Package, Plus, Trash2, Search, CheckCircle2 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { isCurrentUserAdmin, UserProfile, subscribeToUserProfile, CatalogProduct, addCatalogProduct, updateCatalogProduct, deleteCatalogProduct, subscribeToCatalogProducts, subscribeToAllUsers, updateUserApproval, updateUserAdmin } from '../services/userService';
-import { DEFAULT_PRODUCT_CATALOG } from '../services/defaultProducts';
 
 interface HiddenLoginProps {
   onLogin?: (user: FirebaseUser, isAdmin: boolean) => void;
@@ -447,7 +446,9 @@ function ProductManagement() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [savingProductId, setSavingProductId] = useState<string | null>(null);
-  const [isRepairingDefaults, setIsRepairingDefaults] = useState(false);
+  const [productError, setProductError] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
+  const creatingRef = useRef(false);
   const [columnWidths, setColumnWidths] = useState<ColumnWidths>(() => {
     try {
       const saved = localStorage.getItem('product_column_widths');
@@ -470,6 +471,10 @@ function ProductManagement() {
     const unsubscribe = subscribeToCatalogProducts((data) => {
       setProducts(data);
       setLoading(false);
+      setProductError('');
+    }, (error) => {
+      setLoading(false);
+      setProductError(error instanceof Error ? error.message : '产品库读取失败，请稍后重试');
     });
     return () => unsubscribe();
   }, []);
@@ -482,21 +487,8 @@ function ProductManagement() {
     p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.model?.toLowerCase().includes(searchQuery.toLowerCase())
   );
-  const defaultProducts = DEFAULT_PRODUCT_CATALOG.filter(p =>
-    p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    p.model?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-  const visibleProducts = products.length > 0 ? sortByName(filteredProducts) : sortByName(defaultProducts);
+  const visibleProducts = sortByName(filteredProducts);
   const tableWidth = Object.values(columnWidths).reduce((sum, width) => sum + width, 0);
-
-  const getMissingDefaultProducts = (currentProducts: CatalogProduct[]) => {
-    const savedKeys = new Set(
-      currentProducts.map(product => `${product.name.trim()}|${(product.model || '').trim()}`)
-    );
-    return DEFAULT_PRODUCT_CATALOG.filter(product =>
-      !savedKeys.has(`${product.name.trim()}|${(product.model || '').trim()}`)
-    );
-  };
 
   const resizeColumn = (key: keyof typeof defaultColumnWidths, event: React.MouseEvent<HTMLSpanElement>) => {
     event.preventDefault();
@@ -564,74 +556,6 @@ function ProductManagement() {
     );
   };
 
-  const saveDefaultProducts = async (
-    options: {
-      skipName?: string;
-      updateName?: string;
-      updates?: Partial<CatalogProduct>;
-    } = {},
-    currentProducts: CatalogProduct[] = []
-  ) => {
-    const currentKeys = new Set(
-      currentProducts.map(product => `${product.name.trim()}|${(product.model || '').trim()}`)
-    );
-    for (const product of DEFAULT_PRODUCT_CATALOG) {
-      if (product.name === options.skipName) continue;
-      if (!options.updateName && currentKeys.has(`${product.name.trim()}|${(product.model || '').trim()}`)) continue;
-      await addCatalogProduct({
-        ...product,
-        ...(product.name === options.updateName ? options.updates : {}),
-        isActive: true,
-      });
-    }
-  };
-
-  useEffect(() => {
-    if (loading || products.length === 0 || isRepairingDefaults) return;
-
-    const repairKey = 'product_catalog_default_repaired_once_v1';
-    if (localStorage.getItem(repairKey)) return;
-
-    const missingDefaults = getMissingDefaultProducts(products);
-    if (missingDefaults.length === 0) {
-      localStorage.setItem(repairKey, '1');
-      return;
-    }
-
-    let cancelled = false;
-    const repairDefaults = async () => {
-      setIsRepairingDefaults(true);
-      try {
-        for (const product of missingDefaults) {
-          if (cancelled) return;
-          await addCatalogProduct({
-            ...product,
-            isActive: true,
-          });
-        }
-        localStorage.setItem(repairKey, '1');
-      } catch (error) {
-        console.error('Repair default products error:', error);
-      } finally {
-        if (!cancelled) setIsRepairingDefaults(false);
-      }
-    };
-
-    repairDefaults();
-    return () => {
-      cancelled = true;
-    };
-  }, [loading, products, isRepairingDefaults]);
-
-  const handleDefaultUpdate = async (product: typeof DEFAULT_PRODUCT_CATALOG[number], updates: Partial<CatalogProduct>) => {
-    try {
-      await saveDefaultProducts({ updateName: product.name, updates });
-    } catch (error) {
-      console.error('Update default product error:', error);
-      alert('保存失败: ' + (error instanceof Error ? error.message : '未知错误'));
-    }
-  };
-
   const handleInlineUpdate = async (product: CatalogProduct, updates: Partial<CatalogProduct>) => {
     setSavingProductId(product.id);
     try {
@@ -645,17 +569,15 @@ function ProductManagement() {
   };
 
   const handleCreateFromRow = async () => {
+    if (creatingRef.current) return;
     if (!newProduct.name.trim() || !newProduct.unitPrice.trim()) {
       alert('请填写产品名称和单价');
       return;
     }
 
+    creatingRef.current = true;
+    setIsCreating(true);
     try {
-      if (products.length === 0) {
-        await saveDefaultProducts();
-      } else {
-        await saveDefaultProducts({}, products);
-      }
       await addCatalogProduct({
         name: newProduct.name.trim(),
         model: newProduct.model.trim() || undefined,
@@ -674,6 +596,9 @@ function ProductManagement() {
     } catch (error) {
       console.error('Create product error:', error);
       alert('新增失败: ' + (error instanceof Error ? error.message : '未知错误'));
+    } finally {
+      creatingRef.current = false;
+      setIsCreating(false);
     }
   };
 
@@ -689,26 +614,13 @@ function ProductManagement() {
     }
   };
 
-  const handleDeleteDefault = async (product: typeof DEFAULT_PRODUCT_CATALOG[number]) => {
-    if (!confirm(`确定要删除产品 "${product.name}" 吗？`)) return;
-
-    try {
-      await saveDefaultProducts({ skipName: product.name });
-    } catch (error) {
-      console.error('Delete default product error:', error);
-      alert('删除失败: ' + (error instanceof Error ? error.message : '未知错误'));
-    }
-  };
-
   return (
     <div className="space-y-4">
       {/* Header */}
       <div className="flex justify-between items-center">
         <div>
           <h3 className="text-lg font-medium">标准产品库</h3>
-          {products.length === 0 && (
-            <p className="text-sm text-amber-600 mt-1">当前显示的是系统默认产品，编辑或删除后会自动保存为正式产品库。</p>
-          )}
+          {productError && <p role="alert" className="text-sm text-red-600 mt-1">产品库读取失败：{productError}</p>}
         </div>
       </div>
 
@@ -730,16 +642,6 @@ function ProductManagement() {
           <div className="animate-spin w-8 h-8 border-2 border-purple-600 border-t-transparent rounded-full mx-auto mb-3" />
           <p>加载中...</p>
         </div>
-      ) : isRepairingDefaults ? (
-        <div className="bg-gray-50 rounded-lg p-8 text-center text-gray-500">
-          <div className="animate-spin w-8 h-8 border-2 border-purple-600 border-t-transparent rounded-full mx-auto mb-3" />
-          <p>正在恢复默认产品库...</p>
-        </div>
-      ) : visibleProducts.length === 0 ? (
-        <div className="bg-gray-50 rounded-lg p-8 text-center text-gray-500">
-          <Package className="w-12 h-12 mx-auto mb-3 opacity-50" />
-          <p>{searchQuery ? '没有找到匹配的产品' : '暂无产品，请点击上方按钮添加'}</p>
-        </div>
       ) : (
         <div className="bg-white border border-gray-200 rounded-lg overflow-x-auto">
           <table className="w-full table-fixed" style={{ minWidth: tableWidth }}>
@@ -755,9 +657,9 @@ function ProductManagement() {
             </thead>
             <tbody className="divide-y divide-gray-200">
               {visibleProducts.map((product) => (
-                <tr key={'id' in product ? product.id : product.name} className="hover:bg-gray-50">
+                <tr key={product.id} className="hover:bg-gray-50">
                   <td className="px-3 py-2 border-r border-gray-100">
-                    {'id' in product ? (
+                    {(
                       <input
                         defaultValue={product.name}
                         onBlur={(e) => {
@@ -766,40 +668,22 @@ function ProductManagement() {
                         }}
                         className="w-full px-2 py-1.5 rounded border border-transparent hover:border-gray-200 focus:border-purple-400 focus:ring-1 focus:ring-purple-300 outline-none text-sm"
                       />
-                    ) : (
+                    )}
+                  </td>
+                  <td className="px-3 py-2 border-r border-gray-100">
+                    {(
                       <input
-                        defaultValue={product.name}
+                        defaultValue={product.model || ''}
                         onBlur={(e) => {
                           const value = e.target.value.trim();
-                          if (value && value !== product.name) handleDefaultUpdate(product, { name: value });
+                          if (value !== (product.model || '')) handleInlineUpdate(product, { model: value });
                         }}
                         className="w-full px-2 py-1.5 rounded border border-transparent hover:border-gray-200 focus:border-purple-400 focus:ring-1 focus:ring-purple-300 outline-none text-sm"
                       />
                     )}
                   </td>
                   <td className="px-3 py-2 border-r border-gray-100">
-                    {'id' in product ? (
-                      <input
-                        defaultValue={product.model || ''}
-                        onBlur={(e) => {
-                          const value = e.target.value.trim();
-                          if (value !== (product.model || '')) handleInlineUpdate(product, { model: value || undefined });
-                        }}
-                        className="w-full px-2 py-1.5 rounded border border-transparent hover:border-gray-200 focus:border-purple-400 focus:ring-1 focus:ring-purple-300 outline-none text-sm"
-                      />
-                    ) : (
-                      <input
-                        defaultValue={product.model || ''}
-                        onBlur={(e) => {
-                          const value = e.target.value.trim();
-                          if (value !== (product.model || '')) handleDefaultUpdate(product, { model: value || undefined });
-                        }}
-                        className="w-full px-2 py-1.5 rounded border border-transparent hover:border-gray-200 focus:border-purple-400 focus:ring-1 focus:ring-purple-300 outline-none text-sm"
-                      />
-                    )}
-                  </td>
-                  <td className="px-3 py-2 border-r border-gray-100">
-                    {'id' in product ? (
+                    {(
                       <input
                         type="number"
                         defaultValue={product.unitPrice}
@@ -809,20 +693,10 @@ function ProductManagement() {
                         }}
                         className="w-full px-2 py-1.5 rounded border border-transparent hover:border-gray-200 focus:border-purple-400 focus:ring-1 focus:ring-purple-300 outline-none text-sm text-right"
                       />
-                    ) : (
-                      <input
-                        type="number"
-                        defaultValue={product.unitPrice}
-                        onBlur={(e) => {
-                          const value = parseFloat(e.target.value);
-                          if (!Number.isNaN(value) && value !== product.unitPrice) handleDefaultUpdate(product, { unitPrice: value });
-                        }}
-                        className="w-full px-2 py-1.5 rounded border border-transparent hover:border-gray-200 focus:border-purple-400 focus:ring-1 focus:ring-purple-300 outline-none text-sm text-right"
-                      />
                     )}
                   </td>
                   <td className="px-3 py-2 border-r border-gray-100">
-                    {'id' in product ? (
+                    {(
                       <input
                         defaultValue={product.unit}
                         onBlur={(e) => {
@@ -831,37 +705,21 @@ function ProductManagement() {
                         }}
                         className="w-full px-2 py-1.5 rounded border border-transparent hover:border-gray-200 focus:border-purple-400 focus:ring-1 focus:ring-purple-300 outline-none text-sm text-center"
                       />
-                    ) : (
-                      <input
-                        defaultValue={product.unit}
-                        onBlur={(e) => {
-                          const value = e.target.value.trim() || '套';
-                          if (value !== product.unit) handleDefaultUpdate(product, { unit: value });
-                        }}
-                        className="w-full px-2 py-1.5 rounded border border-transparent hover:border-gray-200 focus:border-purple-400 focus:ring-1 focus:ring-purple-300 outline-none text-sm text-center"
-                      />
                     )}
                   </td>
                   <td className="px-4 py-3 text-center border-r border-gray-100">
-                    {'id' in product ? (
+                    {(
                       <input
                         type="checkbox"
                         defaultChecked={product.hasPrecisionVersion ?? false}
                         onChange={(e) => handleInlineUpdate(product, { hasPrecisionVersion: e.target.checked })}
                         className="w-4 h-4 text-purple-600 border-gray-300 rounded focus:ring-purple-500"
                       />
-                    ) : (
-                      <input
-                        type="checkbox"
-                        defaultChecked={product.hasPrecisionVersion ?? false}
-                        onChange={(e) => handleDefaultUpdate(product, { hasPrecisionVersion: e.target.checked })}
-                        className="w-4 h-4 text-purple-600 border-gray-300 rounded focus:ring-purple-500"
-                      />
                     )
                     }
                   </td>
                   <td className="px-4 py-3 text-center">
-                    {'id' in product ? (
+                    {(
                       <div className="flex items-center justify-center gap-2">
                         {savingProductId === product.id && <span className="text-xs text-purple-600">保存中</span>}
                         <button
@@ -873,15 +731,6 @@ function ProductManagement() {
                           删除
                         </button>
                       </div>
-                    ) : (
-                      <button
-                        onClick={() => handleDeleteDefault(product)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded"
-                        title="删除"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        删除
-                      </button>
                     )}
                   </td>
                 </tr>
@@ -930,6 +779,7 @@ function ProductManagement() {
                 <td className="px-4 py-3 text-center">
                   <button
                     onClick={handleCreateFromRow}
+                    disabled={isCreating || loading || !!productError}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-purple-700 bg-white border border-purple-200 rounded hover:bg-purple-50"
                   >
                     <Plus className="w-3.5 h-3.5" />

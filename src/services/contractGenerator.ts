@@ -1,4 +1,4 @@
-import { Document, Packer, Paragraph, TextRun, AlignmentType, Table, TableRow, TableCell, WidthType, BorderStyle, Header, Footer, PageNumber, VerticalAlign, HeadingLevel, Tab, TabStopType, ImageRun, IImageOptions } from 'docx';
+import { Document, Packer, Paragraph, TextRun, AlignmentType, Table, TableLayoutType, TableRow, TableCell, WidthType, BorderStyle, Header, Footer, PageNumber, VerticalAlign, HeadingLevel, Tab, TabStopType, ImageRun, IImageOptions } from 'docx';
 import { LOGO_BASE64 } from '../constants';
 import { downloadBlob } from './downloadFile';
 
@@ -346,10 +346,13 @@ export const generateContract = async (data: ContractData) => {
             heading: HeadingLevel.HEADING_1 
           }),
           new Table({
-            width: { size: 100, type: WidthType.PERCENTAGE },
+            // A4 (11906 twips) minus the two 1440-twip page margins.
+            width: { size: 9026, type: WidthType.DXA },
+            columnWidths: [500, 2250, 550, 550, 1200, 1350, 1350, 1276],
+            layout: TableLayoutType.FIXED,
             rows: [
               new TableRow({
-                children: ["序号", "名称", "数量", "单位", "单价", "不含税金额", "含税金额", "备注"].map(text => new TableCell({
+                children: ["序号", "名称", "数量", "单位", "单价", "不含税金额", "含税金额", "备注"].map((text, columnIndex) => new TableCell({ width: { size: [500, 2250, 550, 550, 1200, 1350, 1350, 1276][columnIndex], type: WidthType.DXA },
                   children: [new Paragraph({ children: [new TextRun({ text, size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })],
                   verticalAlign: VerticalAlign.CENTER,
                 })),
@@ -359,31 +362,31 @@ export const generateContract = async (data: ContractData) => {
                 const exTax = Number((incTax / (1 + p.taxRate)).toFixed(2));
                 return new TableRow({
                   children: [
-                    new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: (index + 1).toString(), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                    new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: p.name, size: 18, font: "Microsoft YaHei" })] })] }),
-                    new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: p.quantity.toString(), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                    new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: p.unit, size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                    new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: p.unitPriceIncTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                    new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: exTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                    new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: incTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                    new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: p.remarks, size: 18, font: "Microsoft YaHei" })] })] }),
+                    new TableCell({ width: { size: 500, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: (index + 1).toString(), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                    new TableCell({ width: { size: 2250, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: p.name, size: 18, font: "Microsoft YaHei" })] })] }),
+                    new TableCell({ width: { size: 550, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: p.quantity.toString(), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                    new TableCell({ width: { size: 550, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: p.unit, size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                    new TableCell({ width: { size: 1200, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: p.unitPriceIncTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                    new TableCell({ width: { size: 1350, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: exTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                    new TableCell({ width: { size: 1350, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: incTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                    new TableCell({ width: { size: 1276, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: p.remarks, size: 18, font: "Microsoft YaHei" })] })] }),
                   ],
                 });
               }),
               new TableRow({
                 children: [
-                  new TableCell({ columnSpan: 2, children: [new Paragraph({ children: [new TextRun({ text: "合计", size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                  new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.products.reduce((s, p) => s + p.quantity, 0).toString(), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                  new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: "\\", size: 18, font: "Microsoft YaHei" })] })] }),
-                  new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: "\\", size: 18, font: "Microsoft YaHei" })] })] }),
-                  new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: totalExTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                  new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: totalIncTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
-                  new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: "\\", size: 18, font: "Microsoft YaHei" })] })] }),
+                  new TableCell({ width: { size: 2750, type: WidthType.DXA }, columnSpan: 2, children: [new Paragraph({ children: [new TextRun({ text: "合计", size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                  new TableCell({ width: { size: 550, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.products.reduce((s, p) => s + p.quantity, 0).toString(), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                  new TableCell({ width: { size: 550, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: "\\", size: 18, font: "Microsoft YaHei" })] })] }),
+                  new TableCell({ width: { size: 1200, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: "\\", size: 18, font: "Microsoft YaHei" })] })] }),
+                  new TableCell({ width: { size: 1350, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: totalExTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                  new TableCell({ width: { size: 1350, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: totalIncTax.toFixed(2), size: 18, font: "Microsoft YaHei" })], alignment: AlignmentType.CENTER })] }),
+                  new TableCell({ width: { size: 1276, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: "\\", size: 18, font: "Microsoft YaHei" })] })] }),
                 ],
               }),
               new TableRow({
                 children: [
-                  new TableCell({
+                  new TableCell({ width: { size: 9026, type: WidthType.DXA },
                     columnSpan: 8,
                     children: [
                       new Paragraph({
@@ -502,20 +505,23 @@ export const generateContract = async (data: ContractData) => {
           new Paragraph({ children: [new TextRun({ text: "4．为方便双方沟通和业务交流，双方各指定邮箱和联系电话，如有变更，变更方以书面方式通知对方，否则视为本合同中载明的联系方式、邮箱均有效未变更，具体联系方式（该联系方式均适用于双方签订的技术协议）如下：", size: 24 })], indent: { firstLine: 480 } }),
           
           new Table({
-            width: { size: 100, type: WidthType.PERCENTAGE },
+            // A4 (11906 twips) minus the two 1440-twip page margins.
+            width: { size: 9026, type: WidthType.DXA },
+            columnWidths: [1100, 3300, 1700, 2926],
+            layout: TableLayoutType.FIXED,
             rows: [
-              new TableRow({ children: ["联系人", "公司", "电话", "电子信箱"].map(t => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: t, bold: true, size: 24 })], alignment: AlignmentType.CENTER })], verticalAlign: VerticalAlign.CENTER })) }),
+              new TableRow({ children: ["联系人", "公司", "电话", "电子信箱"].map((t, columnIndex) => new TableCell({ width: { size: [1100, 3300, 1700, 2926][columnIndex], type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: t, bold: true, size: 24 })], alignment: AlignmentType.CENTER })], verticalAlign: VerticalAlign.CENTER })) }),
           new TableRow({ children: [
-                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.partyA.signatory, size: 24, font: "SimSun" })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.partyA.name, size: 24, font: "SimSun" })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.partyA.signatoryPhone, size: 24, font: "SimSun" })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.partyA.email || "", size: 24, font: "SimSun" })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 1100, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.partyA.signatory, size: 24, font: "SimSun" })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 3300, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.partyA.name, size: 24, font: "SimSun" })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 1700, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.partyA.signatoryPhone, size: 24, font: "SimSun" })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 2926, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.partyA.email || "", size: 24, font: "SimSun" })], alignment: AlignmentType.CENTER })] }),
               ] }),
               new TableRow({ children: [
-                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.partyB.signatory, size: 24 })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.partyB.name, size: 24 })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.partyB.signatoryPhone, size: 24 })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: data.partyB.email || "", size: 24 })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 1100, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.partyB.signatory, size: 24 })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 3300, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.partyB.name, size: 24 })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 1700, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.partyB.signatoryPhone, size: 24 })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 2926, type: WidthType.DXA }, children: [new Paragraph({ children: [new TextRun({ text: data.partyB.email || "", size: 24 })], alignment: AlignmentType.CENTER })] }),
               ] }),
             ],
           }),
@@ -531,7 +537,10 @@ export const generateContract = async (data: ContractData) => {
 
           new Paragraph({ text: "", spacing: { before: 400, line: 360, lineRule: "auto" } }),
           new Table({
-            width: { size: 100, type: WidthType.PERCENTAGE },
+            // A4 (11906 twips) minus the two 1440-twip page margins.
+            width: { size: 9026, type: WidthType.DXA },
+            columnWidths: [4513, 4513],
+            layout: TableLayoutType.FIXED,
             borders: {
               top: { style: BorderStyle.NONE },
               bottom: { style: BorderStyle.NONE },
@@ -544,7 +553,7 @@ export const generateContract = async (data: ContractData) => {
               new TableRow({
                 children: [
                   new TableCell({ 
-                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    width: { size: 4513, type: WidthType.DXA },
                     children: [
                       new Paragraph({ 
                         children: [new TextRun({ text: "甲 方：", size: 24 }), new TextRun({ text: data.partyA.name, size: 24, underline: {} }), new TextRun({ children: [new Tab()], underline: {} })],
@@ -585,7 +594,7 @@ export const generateContract = async (data: ContractData) => {
                     ] 
                   }),
                   new TableCell({ 
-                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    width: { size: 4513, type: WidthType.DXA },
                     children: [
                       new Paragraph({ 
                         children: [new TextRun({ text: "乙 方：", size: 24 }), new TextRun({ text: data.partyB.name, size: 24, underline: {} }), new TextRun({ children: [new Tab()], underline: {} })],

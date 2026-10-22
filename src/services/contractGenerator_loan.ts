@@ -1,4 +1,4 @@
-import { Document, Packer, Paragraph, TextRun, AlignmentType, Table, TableRow, TableCell, WidthType, BorderStyle, Header, Footer, PageNumber, VerticalAlign, HeadingLevel, ImageRun, IImageOptions, Tab, TabStopType } from 'docx';
+import { Document, Packer, Paragraph, TextRun, AlignmentType, Table, TableLayoutType, TableRow, TableCell, WidthType, BorderStyle, Header, Footer, PageNumber, VerticalAlign, HeadingLevel, ImageRun, IImageOptions, Tab, TabStopType } from 'docx';
 import { LOGO_BASE64 } from '../constants';
 import { ContractData } from './contractGenerator';
 import { downloadBlob } from './downloadFile';
@@ -259,32 +259,35 @@ export const generateContract = async (data: ContractData) => {
           
           // 产品表格（6列：序号、产品名称、数量、单位、用途、备注）
           new Table({
-            width: { size: 100, type: WidthType.PERCENTAGE },
+            // A4 (11906 twips) minus the two 1440-twip page margins.
+            width: { size: 9026, type: WidthType.DXA },
+            columnWidths: [600, 2800, 700, 700, 2000, 2226],
+            layout: TableLayoutType.FIXED,
             rows: [
               new TableRow({
                 height: { value: 567, rule: "atLeast" },
                 children: [
-                  new TableCell({
+                  new TableCell({ width: { size: 600, type: WidthType.DXA },
                     children: [new Paragraph({ children: [new TextRun({ text: "序号", size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                     verticalAlign: VerticalAlign.CENTER,
                   }),
-                  new TableCell({
+                  new TableCell({ width: { size: 2800, type: WidthType.DXA },
                     children: [new Paragraph({ children: [new TextRun({ text: "产品名称", size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                     verticalAlign: VerticalAlign.CENTER,
                   }),
-                  new TableCell({
+                  new TableCell({ width: { size: 700, type: WidthType.DXA },
                     children: [new Paragraph({ children: [new TextRun({ text: "数量", size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                     verticalAlign: VerticalAlign.CENTER,
                   }),
-                  new TableCell({
+                  new TableCell({ width: { size: 700, type: WidthType.DXA },
                     children: [new Paragraph({ children: [new TextRun({ text: "单位", size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                     verticalAlign: VerticalAlign.CENTER,
                   }),
-                  new TableCell({
+                  new TableCell({ width: { size: 2000, type: WidthType.DXA },
                     children: [new Paragraph({ children: [new TextRun({ text: "用途", size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                     verticalAlign: VerticalAlign.CENTER,
                   }),
-                  new TableCell({
+                  new TableCell({ width: { size: 2226, type: WidthType.DXA },
                     children: [new Paragraph({ children: [new TextRun({ text: "备注", size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                     verticalAlign: VerticalAlign.CENTER,
                   }),
@@ -294,27 +297,27 @@ export const generateContract = async (data: ContractData) => {
                 return new TableRow({
                   height: { value: 567, rule: "atLeast" },
                   children: [
-                    new TableCell({ 
+                    new TableCell({ width: { size: 600, type: WidthType.DXA },
                       children: [new Paragraph({ children: [new TextRun({ text: (index + 1).toString(), size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                       verticalAlign: VerticalAlign.CENTER,
                     }),
-                    new TableCell({ 
+                    new TableCell({ width: { size: 2800, type: WidthType.DXA },
                       children: [new Paragraph({ children: [new TextRun({ text: p.name, size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                       verticalAlign: VerticalAlign.CENTER,
                     }),
-                    new TableCell({ 
+                    new TableCell({ width: { size: 700, type: WidthType.DXA },
                       children: [new Paragraph({ children: [new TextRun({ text: p.quantity.toString(), size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                       verticalAlign: VerticalAlign.CENTER,
                     }),
-                    new TableCell({ 
+                    new TableCell({ width: { size: 700, type: WidthType.DXA },
                       children: [new Paragraph({ children: [new TextRun({ text: p.unit, size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                       verticalAlign: VerticalAlign.CENTER,
                     }),
-                    new TableCell({ 
+                    new TableCell({ width: { size: 2000, type: WidthType.DXA },
                       children: [new Paragraph({ children: [new TextRun({ text: p.purpose || '', size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                       verticalAlign: VerticalAlign.CENTER,
                     }),
-                    new TableCell({ 
+                    new TableCell({ width: { size: 2226, type: WidthType.DXA },
                       children: [new Paragraph({ children: [new TextRun({ text: p.remarks || '', size: 20, font: "SimSun", color: "000000" })], alignment: AlignmentType.CENTER })],
                       verticalAlign: VerticalAlign.CENTER,
                     }),
@@ -532,7 +535,10 @@ export const generateContract = async (data: ContractData) => {
           
           // ========== 签署栏 ==========
           new Table({
-            width: { size: 100, type: WidthType.PERCENTAGE },
+            // A4 (11906 twips) minus the two 1440-twip page margins.
+            width: { size: 9026, type: WidthType.DXA },
+            columnWidths: [4513, 4513],
+            layout: TableLayoutType.FIXED,
             borders: {
               top: { style: BorderStyle.NONE },
               bottom: { style: BorderStyle.NONE },
@@ -547,7 +553,7 @@ export const generateContract = async (data: ContractData) => {
                 children: [
                   // 甲方
                   new TableCell({ 
-                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    width: { size: 4513, type: WidthType.DXA },
                     borders: {
                       top: { style: BorderStyle.NONE },
                       bottom: { style: BorderStyle.NONE },
@@ -613,7 +619,7 @@ export const generateContract = async (data: ContractData) => {
                   }),
                   // 乙方（显示完整客户信息）
                   new TableCell({ 
-                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    width: { size: 4513, type: WidthType.DXA },
                     borders: {
                       top: { style: BorderStyle.NONE },
                       bottom: { style: BorderStyle.NONE },
@@ -679,7 +685,7 @@ export const generateContract = async (data: ContractData) => {
                 children: [
                   // 甲方合同签约人
                   new TableCell({ 
-                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    width: { size: 4513, type: WidthType.DXA },
                     borders: {
                       top: { style: BorderStyle.NONE },
                       bottom: { style: BorderStyle.NONE },
@@ -698,7 +704,7 @@ export const generateContract = async (data: ContractData) => {
                   }),
                   // 乙方合同签约人
                   new TableCell({ 
-                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    width: { size: 4513, type: WidthType.DXA },
                     borders: {
                       top: { style: BorderStyle.NONE },
                       bottom: { style: BorderStyle.NONE },
@@ -721,7 +727,7 @@ export const generateContract = async (data: ContractData) => {
                 children: [
                   // 甲方签约人电话
                   new TableCell({ 
-                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    width: { size: 4513, type: WidthType.DXA },
                     borders: {
                       top: { style: BorderStyle.NONE },
                       bottom: { style: BorderStyle.NONE },
@@ -740,7 +746,7 @@ export const generateContract = async (data: ContractData) => {
                   }),
                   // 乙方签约人电话
                   new TableCell({ 
-                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    width: { size: 4513, type: WidthType.DXA },
                     borders: {
                       top: { style: BorderStyle.NONE },
                       bottom: { style: BorderStyle.NONE },

@@ -10,13 +10,12 @@ import { User as FirebaseUser } from 'firebase/auth';
 import { LOGO_BASE64 } from './constants';
 import HiddenLogin, { AdminPanel } from './components/HiddenLogin';
 import UserManagerContent from './components/UserManagerContent';
-import { DEFAULT_PRODUCT_CATALOG } from './services/defaultProducts';
 import { 
-  CustomerWithMemory, 
+  CustomerWithMemory,
+  PurchaseRecord,
   subscribeToCustomersMemory, 
   saveOrUpdateCustomerMemory,
   getCustomersMemory,
-  addPurchaseRecord,
   CatalogProduct,
   subscribeToCatalogProducts,
   UserProfile,
@@ -85,6 +84,8 @@ export default function App() {
     }
   }, [user]);
   const [customers, setCustomers] = useState<CustomerWithMemory[]>([]);
+  const [historyStatus, setHistoryStatus] = useState('');
+  const [historyLoadError, setHistoryLoadError] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   // 联系人AI识别
@@ -124,7 +125,9 @@ export default function App() {
     }
     let isMounted = true;
     const unsubscribe = subscribeToCustomersMemory((data) => {
-      if (isMounted) setCustomers(data);
+      if (isMounted) { setCustomers(data); setHistoryLoadError(''); }
+    }, (error) => {
+      if (isMounted) setHistoryLoadError(error instanceof Error ? error.message : '历史记录读取失败');
     });
     return () => {
       isMounted = false;
@@ -213,13 +216,31 @@ export default function App() {
         bank: customer.bank || '',
         account: customer.account || '',
         bankCode: customer.bankCode || '',
-        signatory: defaultContact?.name || prev.partyA.signatory,
-        signatoryPhone: defaultContact?.phone || prev.partyA.signatoryPhone,
-        email: defaultContact?.email || prev.partyA.email,
+        signatory: defaultContact?.name || '',
+        signatoryPhone: defaultContact?.phone || '',
+        email: defaultContact?.email || customer.email || '',
       },
       // 如果有默认收货地址，自动填充交货地址
-      deliveryAddress: defaultAddress?.address || prev.deliveryAddress,
+      deliveryAddress: defaultAddress?.address || '',
     }));
+    setShowHistory(false);
+  };
+
+  const selectContract = (customer: CustomerWithMemory, record: PurchaseRecord) => {
+    if (record.contractData) {
+      setData(record.contractData);
+    } else {
+      selectCustomer(customer);
+      setData(prev => ({
+        ...prev,
+        contractNumber: record.contractNumber,
+        signingDate: record.date.toDate().toLocaleDateString('en-CA'),
+        products: record.products.map(product => ({
+          name: product.name, quantity: product.quantity, unit: product.unit,
+          unitPriceIncTax: product.unitPrice, taxRate: 0.13, remarks: '',
+        })),
+      }));
+    }
     setShowHistory(false);
   };
 
@@ -358,6 +379,7 @@ export default function App() {
 
   const handleGenerate = async () => {
     setIsGenerating(true);
+    setHistoryStatus('');
     console.log('Starting contract generation...', data);
     try {
       // 根据合同类型调用不同生成器。下载是主流程，不能被客户档案保存失败挡住。
@@ -373,10 +395,10 @@ export default function App() {
       }
       console.log('Contract generation successful');
 
-      // Save customer to memory on generation (仅销售合同保存客户档案)
-      if (data.contractType === 'sales' && user && data.partyA.name && data.partyA.taxId) {
+      // Store the customer and complete contract in one write, for both contract types.
+      if (user && data.partyA.name.trim()) {
         try {
-          const customerId = await saveOrUpdateCustomerMemory({
+          await saveOrUpdateCustomerMemory({
             name: data.partyA.name,
             shortName: data.partyA.shortName,
             taxId: data.partyA.taxId,
@@ -400,28 +422,25 @@ export default function App() {
               contactPhone: data.partyA.signatoryPhone || '',
               isDefault: true,
             }] : [],
-            purchaseHistory: [],
+            purchaseHistory: [{
+              id: `${Date.now()}_${Math.random().toString(36).slice(2)}`,
+              contractNumber: data.contractNumber,
+              date: Timestamp.fromDate(new Date(data.signingDate + 'T00:00:00')),
+              products: data.products.map(p => ({ name: p.name, quantity: p.quantity, unitPrice: p.unitPriceIncTax, unit: p.unit })),
+              totalAmount,
+              contractData: data,
+            }],
           });
 
-          // 保存采购记录
-          if (customerId) {
-            await addPurchaseRecord(customerId, {
-              contractNumber: data.contractNumber,
-              date: Timestamp.now(),
-              products: data.products.map(p => ({
-                name: p.name,
-                quantity: p.quantity,
-                unitPrice: p.unitPriceIncTax,
-                unit: p.unit,
-              })),
-              totalAmount: totalAmount,
-            });
-            setCustomers(await getCustomersMemory());
-          }
+          setCustomers(await getCustomersMemory());
+          setHistoryStatus('合同已下载，历史记录已保存');
         } catch (saveError) {
           console.warn('合同已生成，但客户档案或采购记录保存失败:', saveError);
-          alert('合同已下载，但历史记录保存失败：' + (saveError instanceof Error ? saveError.message : '未知错误'));
+          setHistoryStatus('合同已下载；' + (saveError instanceof Error ? saveError.message : '历史记录保存失败'));
+          setCustomers(await getCustomersMemory().catch(() => []));
         }
+      } else {
+        setHistoryStatus(user ? '合同已下载；未填写客户名称，未保存历史' : '合同已下载；登录后才能保存历史记录');
       }
     } catch (error) { 
       console.error('Contract generation failed:', error);
@@ -437,6 +456,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 font-sans p-4 md:p-8">
       <div className="max-w-5xl mx-auto">
+        {historyStatus && <p role="status" className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">{historyStatus}</p>}
         <header className="mb-8 bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
           {/* 顶部主区域 */}
           <div className="flex items-center justify-between px-6 py-4 border-b border-slate-50">
@@ -658,20 +678,25 @@ export default function App() {
                               className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none w-48"
                             />
                           </div>
+                          {historyLoadError && <p role="alert" className="mb-3 text-sm text-red-600">历史记录读取失败：{historyLoadError}，正在重试。</p>}
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-60 overflow-y-auto pr-2 custom-scrollbar">
                             {customers
                               .filter(c => c.name.toLowerCase().includes(searchTerm.toLowerCase()))
                               .map(customer => (
-                                <button
+                                <div
                                   key={customer.id}
-                                  onClick={() => selectCustomer(customer)}
                                   className="flex flex-col items-start p-4 bg-white border border-slate-100 rounded-xl hover:border-blue-400 hover:shadow-md transition-all text-left group"
                                 >
-                                  <span className="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors">{customer.name}</span>
-                                  <span className="text-[10px] text-slate-400 mt-1">税号: {customer.taxId}</span>
-                                </button>
+                                  <button type="button" onClick={() => selectCustomer(customer)} className="text-sm font-bold text-slate-900 hover:text-blue-600">{customer.name}（填入客户）</button>
+                                  <span className="text-[10px] text-slate-400 mt-1">税号: {customer.taxId || '未填写'}{customer.pendingSync ? ' · 待同步' : ''}</span>
+                                  {customer.purchaseHistory?.map(record => (
+                                    <button key={record.id || record.contractNumber} type="button" onClick={() => selectContract(customer, record)} className="mt-2 text-xs text-blue-600 hover:underline">
+                                      调用合同 {record.contractNumber} · ¥{record.totalAmount.toLocaleString()}
+                                    </button>
+                                  ))}
+                                </div>
                               ))}
-                            {customers.length === 0 && (
+                            {customers.length === 0 && !historyLoadError && (
                               <div className="col-span-2 py-8 text-center text-slate-400 text-sm">
                                 暂无历史记录，登录并生成合同后将自动保存。
                               </div>
@@ -1035,7 +1060,7 @@ export default function App() {
                               <select 
                                 className="w-1/3 px-3 py-2 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none bg-white text-sm"
                                 onChange={(e) => {
-                                  // 优先从 Firestore 产品目录查找，fallback 到默认目录
+                                  // 只使用后端正式目录，避免已删除的默认产品重新出现。
                                   const firestoreProduct = catalogProducts.find(p => p.id === e.target.value);
                                   if (firestoreProduct) {
                                     setData(prev => {
@@ -1054,39 +1079,17 @@ export default function App() {
                                     });
                                     return;
                                   }
-                                  // fallback: 默认目录（value 用 name 匹配）
-                                  const defaultProduct = DEFAULT_PRODUCT_CATALOG.find(p => p.name === e.target.value);
-                                  if (defaultProduct) {
-                                    setData(prev => {
-                                      const newProducts = [...prev.products];
-                                      newProducts[index] = { 
-                                        ...newProducts[index], 
-                                        name: defaultProduct.name, 
-                                        unitPriceIncTax: defaultProduct.unitPrice,
-                                        unit: defaultProduct.unit || '套',
-                                        basePrice: defaultProduct.unitPrice,
-                                        hasPrecisionVersion: defaultProduct.hasPrecisionVersion ?? false,
-                                        isPrecisionVersion: false,
-                                        remarks: '标准机，不含示教器',
-                                      };
-                                      return { ...prev, products: newProducts };
-                                    });
-                                  }
+
                                 }}
                                 value={
                                   catalogProducts.find(p => p.name === product.name)?.id 
-                                  ?? (DEFAULT_PRODUCT_CATALOG.find(p => p.name === product.name)?.name ?? "")
+                                  ?? ""
                                 }
                               >
                                 <option value="">快速选择型号...</option>
-                                {catalogProducts.length > 0
-                                  ? catalogProducts.map(p => (
-                                      <option key={p.id} value={p.id}>{p.name}{p.model ? ` (${p.model})` : ''}</option>
-                                    ))
-                                  : DEFAULT_PRODUCT_CATALOG.map(p => (
-                                      <option key={p.name} value={p.name}>{p.name}</option>
-                                    ))
-                                }
+                                {catalogProducts.map(p => (
+                                  <option key={p.id} value={p.id}>{p.name}{p.model ? ` (${p.model})` : ''}</option>
+                                ))}
                               </select>
                               <input 
                                 type="text" 

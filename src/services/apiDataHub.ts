@@ -92,15 +92,20 @@ export async function apiSet(collection: string, docId: string | null, data: unk
     `/.netlify/functions/api?path=${encodeURIComponent(`db/${collection}`)}`,
     init,
   );
-  if (!response.ok) throw new Error(`API DB Set Error (${response.status})`);
-  return response.json();
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || `保存失败 (${response.status})`);
+  }
+  const result = await response.json();
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('fairino-data-changed'));
+  return result;
 }
 
 async function fetchWithFallback(primaryUrl: string, fallbackUrl: string, init?: RequestInit) {
   try {
     const response = await fetch(primaryUrl, init);
     const contentType = response.headers.get('content-type') || '';
-    if (response.ok || contentType.includes('application/json')) return response;
+    if (contentType.includes('application/json')) return response;
   } catch {
     // try fallback below
   }
@@ -111,11 +116,7 @@ async function fetchWithFallback(primaryUrl: string, fallbackUrl: string, init?:
  * 简单的轮询机制，作为 onSnapshot 的替代方案，用于网络不通时
  */
 export async function apiPoll<T>(collection: string, params: Record<string, unknown> = {}): Promise<T[]> {
-  try {
-    const data = await apiGet(collection, params);
-    return Array.isArray(data) ? (data as T[]) : [data as T];
-  } catch (err) {
-    console.warn('apiPoll failed:', err);
-    return [];
-  }
+  const data = await apiGet(collection, params);
+  if (!Array.isArray(data)) throw new Error('数据接口返回格式不正确');
+  return data as T[];
 }
