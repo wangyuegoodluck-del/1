@@ -459,21 +459,20 @@ export default function App() {
         {historyStatus && <p role="status" className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">{historyStatus}</p>}
         <header className="mb-8 bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
           {/* 顶部主区域 */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-50">
-            {/* Logo + 标题 */}
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="flex flex-col gap-5 border-b border-slate-100 px-4 py-5 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+            {/* 品牌与系统名称分行，避免与操作区争抢横向空间。 */}
+            <div className="flex min-w-0 flex-col items-start gap-2 lg:flex-shrink-0">
               <img 
                 src={data.customLogo || LOGO_BASE64} 
                 alt="Logo" 
-                className="h-9 w-auto flex-shrink-0 object-contain" 
+                className="h-auto max-h-8 w-full max-w-[320px] object-contain object-left"
                 referrerPolicy="no-referrer" 
               />
-              <div className="h-6 w-px bg-slate-200 flex-shrink-0" />
-              <span className="text-sm font-semibold text-slate-600 whitespace-nowrap">法奥机器人 · 智能合同系统</span>
+              <span className="text-xs font-medium tracking-wider text-slate-500">智能合同系统</span>
             </div>
 
             {/* 右侧操作区 */}
-            <div className="flex items-center gap-3 flex-shrink-0 ml-4">
+            <div className="flex w-full flex-wrap items-center gap-1 sm:gap-3 lg:w-auto lg:justify-end">
               {isAdmin && (
                 <button 
                   onClick={async () => {
@@ -520,11 +519,11 @@ export default function App() {
               >
                 <Settings2 className="w-5 h-5" />
               </button>
-              <div className="h-6 w-px bg-slate-100" />
+              <div className="hidden h-7 w-px bg-slate-200 sm:block" />
               {user ? (
-                <div className="flex items-center gap-2">
-                  <div className="text-right hidden sm:block">
-                    <p className="text-xs font-bold text-slate-900 whitespace-nowrap">{user.displayName || user.email}</p>
+                <div className="ml-auto flex min-w-0 items-center gap-2 lg:ml-1">
+                  <div className="hidden min-w-0 text-right sm:block">
+                    <p className="max-w-32 truncate text-xs font-semibold text-slate-700" title={user.displayName || user.email || undefined}>{user.displayName || user.email}</p>
                     <p className="text-[10px] text-slate-400">{isAdmin ? '管理员' : '已登录'}</p>
                   </div>
                   <button onClick={handleLogout} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all" title="退出登录">
