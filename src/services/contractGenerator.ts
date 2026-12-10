@@ -50,9 +50,15 @@ export interface Product {
   hasPrecisionVersion?: boolean;
   /** 当前是否选择了高精度版 */
   isPrecisionVersion?: boolean;
+  /** 续借调研专用：整机序列号 */
+  equipmentSerialNumber?: string;
+  /** 续借调研专用：SN 码 */
+  snCode?: string;
 }
 
-export type ContractType = 'sales' | 'loan';
+export type ContractType = 'sales' | 'loan' | 'renewal';
+export type RenewalUsageStatus = '使用中' | '闲置' | '已售出' | '未拆封';
+export type RenewalIndustry = '一般工业' | '传统工业' | '教育' | '新零售' | '医疗' | '其他';
 
 export interface ContractData {
   contractNumber: string;
@@ -77,6 +83,22 @@ export interface ContractData {
   equipmentAmount?: number;
   /** 借用合同专用：设备押金 */
   equipmentDeposit?: number;
+  /** 续借合同专用：原借用合同编号 */
+  originalContractNumber?: string;
+  /** 续借调研专用：原借出日期 */
+  originalLoanStartDate?: string;
+  /** 续借调研专用：原到期日期 */
+  originalLoanEndDate?: string;
+  /** 续借合同专用：续借后的到期日期 */
+  renewalEndDate?: string;
+  /** 续借调研专用：当前使用状态 */
+  renewalUsageStatus?: RenewalUsageStatus;
+  /** 续借调研专用：应用行业 */
+  renewalIndustry?: RenewalIndustry;
+  /** 续借调研专用：其他行业说明 */
+  renewalIndustryOther?: string;
+  /** 续借调研专用：应用场景描述 */
+  renewalApplicationScene?: string;
 }
 
 function base64ToUint8Array(base64: string): Uint8Array {

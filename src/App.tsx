@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { generateContract as generateSalesContract, ContractData, PartyInfo } from './services/contractGenerator';
 import { generateContract as generateLoanContract } from './services/contractGenerator_loan';
+import type { RenewalSurveyImage } from './services/renewalSurveyGenerator';
 import { identifyPartyA } from './services/aiService';
 import { User as FirebaseUser } from 'firebase/auth';
 import { LOGO_BASE64 } from './constants';
@@ -62,7 +63,15 @@ export default function App() {
     loanStartDate: new Date().toISOString().split('T')[0],
     loanEndDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     equipmentAmount: 0,
-    equipmentDeposit: 0
+    equipmentDeposit: 0,
+    originalContractNumber: '',
+    originalLoanStartDate: '',
+    originalLoanEndDate: '',
+    renewalEndDate: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    renewalUsageStatus: '使用中',
+    renewalIndustry: '一般工业',
+    renewalIndustryOther: '',
+    renewalApplicationScene: ''
   });
 
   // Auth & Memory State
@@ -102,6 +111,7 @@ export default function App() {
   const [isIdentifying, setIsIdentifying] = useState(false);
   const [identifyError, setIdentifyError] = useState('');
   const [showTemplateSettings, setShowTemplateSettings] = useState(false);
+  const [renewalImages, setRenewalImages] = useState<RenewalSurveyImage[]>([]);
   const [step, setStep] = useState(1);
   const [ocrSummary, setOcrSummary] = useState('');
   const [verifySummary, setVerifySummary] = useState<React.ReactNode>('');
@@ -227,6 +237,45 @@ export default function App() {
   };
 
   const selectContract = (customer: CustomerWithMemory, record: PurchaseRecord) => {
+    if (data.contractType === 'renewal') {
+      const source = record.contractData;
+      const defaultContact = customer.contacts?.find(contact => contact.isDefault) || customer.contacts?.[0];
+      const sourceProducts = source?.products?.length
+        ? source.products
+        : record.products.map(product => ({
+            name: product.name,
+            quantity: product.quantity,
+            unit: product.unit,
+            unitPriceIncTax: product.unitPrice,
+            taxRate: 0.13,
+            remarks: '',
+          }));
+      setData(prev => ({
+        ...prev,
+        partyA: source?.partyA || {
+          ...prev.partyA,
+          name: customer.name,
+          shortName: customer.shortName,
+          taxId: customer.taxId,
+          address: customer.address || '',
+          phone: customer.phone || '',
+          bank: customer.bank || '',
+          account: customer.account || '',
+          bankCode: customer.bankCode || '',
+          signatory: defaultContact?.name || '',
+          signatoryPhone: defaultContact?.phone || '',
+          email: defaultContact?.email || customer.email || '',
+        },
+        products: sourceProducts.slice(0, 4),
+        originalContractNumber: record.contractNumber,
+        originalLoanStartDate: source?.loanStartDate || record.date.toDate().toLocaleDateString('en-CA'),
+        originalLoanEndDate: source?.loanEndDate || '',
+        deliveryAddress: source?.deliveryAddress || prev.deliveryAddress,
+      }));
+      setShowHistory(false);
+      return;
+    }
+
     if (record.contractData) {
       setData(record.contractData);
     } else {
@@ -366,6 +415,20 @@ export default function App() {
     }
   };
 
+  const handleRenewalImagesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).filter(file => file.type.startsWith('image/'));
+    const remaining = Math.max(0, 3 - renewalImages.length);
+    const selected = files.slice(0, remaining);
+    const additions = await Promise.all(selected.map(file => new Promise<RenewalSurveyImage>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({ name: file.name, dataUrl: String(reader.result) });
+      reader.onerror = () => reject(reader.error || new Error(`无法读取图片：${file.name}`));
+      reader.readAsDataURL(file);
+    })));
+    setRenewalImages(prev => [...prev, ...additions].slice(0, 3));
+    e.target.value = '';
+  };
+
   const handleProductChange = (index: number, field: string, value: string | number) => {
     setData(prev => {
       const newProducts = [...prev.products];
@@ -374,7 +437,13 @@ export default function App() {
     });
   };
 
-  const addProduct = () => setData(prev => ({ ...prev, products: [...prev.products, { name: '', unit: '台', quantity: 1, unitPriceIncTax: 0, taxRate: 0.13, remarks: '标准机，不含示教器' }] }));
+  const addProduct = () => setData(prev => {
+    if (prev.contractType === 'renewal' && prev.products.length >= 4) return prev;
+    return {
+      ...prev,
+      products: [...prev.products, { name: '', unit: '台', quantity: 1, unitPriceIncTax: 0, taxRate: 0.13, remarks: '标准机，不含示教器' }],
+    };
+  });
   const removeProduct = (index: number) => { if (data.products.length > 1) setData(prev => ({ ...prev, products: prev.products.filter((_, i) => i !== index) })); };
 
   const handleGenerate = async () => {
@@ -385,13 +454,22 @@ export default function App() {
       // 根据合同类型调用不同生成器。下载是主流程，不能被客户档案保存失败挡住。
       if (data.contractType === 'sales') {
         await generateSalesContract(data);
-      } else {
+      } else if (data.contractType === 'loan') {
         const loanData = {
           ...data,
           equipmentAmount: data.products[0]?.unitPriceIncTax || 0,
           equipmentDeposit: totalAmount,
         };
         await generateLoanContract(loanData);
+      } else {
+        const [{ generateRenewalAgreement }, { generateRenewalSurvey }] = await Promise.all([
+          import('./services/contractGenerator_renewal'),
+          import('./services/renewalSurveyGenerator'),
+        ]);
+        await Promise.all([
+          generateRenewalAgreement(data),
+          generateRenewalSurvey(data, renewalImages),
+        ]);
       }
       console.log('Contract generation successful');
 
@@ -427,7 +505,7 @@ export default function App() {
               contractNumber: data.contractNumber,
               date: Timestamp.fromDate(new Date(data.signingDate + 'T00:00:00')),
               products: data.products.map(p => ({ name: p.name, quantity: p.quantity, unitPrice: p.unitPriceIncTax, unit: p.unit })),
-              totalAmount,
+              totalAmount: data.contractType === 'renewal' ? 0 : totalAmount,
               contractData: data,
             }],
           });
@@ -445,7 +523,7 @@ export default function App() {
     } catch (error) { 
       console.error('Contract generation failed:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
-      alert(`生成合同失败：${errorMessage}`);
+      alert(`生成文件失败：${errorMessage}`);
     } finally { 
       setIsGenerating(false); 
     }
@@ -589,10 +667,24 @@ export default function App() {
                     >
                       借用合同
                     </button>
+                    <button
+                      onClick={() => setData(prev => ({ ...prev, contractType: 'renewal', contractNumber: 'F026-A0' }))}
+                      className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${
+                        data.contractType === 'renewal'
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      续借合同
+                    </button>
                   </div>
                 </div>
                 <div className="text-xs text-slate-400">
-                  {data.contractType === 'sales' ? '产品采购合同' : '产品借用合同'}
+                  {data.contractType === 'sales'
+                    ? '产品采购合同'
+                    : data.contractType === 'loan'
+                      ? '产品借用合同'
+                      : '续借补充协议 + 借用调研表'}
                 </div>
               </div>
 
@@ -639,11 +731,11 @@ export default function App() {
                       <Building2 className="text-blue-600" /> 
                       客户详细资料
                       <span className="text-xs font-normal text-slate-400 ml-2">
-                        {data.contractType === 'sales' ? '（销售合同中为甲方）' : '（借用合同中为乙方）'}
+                        {data.contractType === 'sales' ? '（销售合同中为甲方）' : `（${data.contractType === 'loan' ? '借用' : '续借'}合同中为乙方）`}
                       </span>
                     </h2>
                     <div className="flex items-center gap-3">
-                      {user && data.contractType === 'sales' && (
+                      {user && (
                         <button 
                           onClick={() => setShowHistory(!showHistory)}
                           className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${showHistory ? 'bg-blue-600 text-white' : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'}`}
@@ -961,7 +1053,7 @@ export default function App() {
 
               {step === 2 && (
                 <motion.div key="step2" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="bg-white rounded-2xl p-8 shadow-sm border border-slate-100">
-                  <h2 className="text-xl font-bold mb-6 flex items-center gap-2"><Hash className="text-blue-600" /> {data.contractType === 'sales' ? '合同基本条款' : '借用条款设置'}</h2>
+                  <h2 className="text-xl font-bold mb-6 flex items-center gap-2"><Hash className="text-blue-600" /> {data.contractType === 'sales' ? '合同基本条款' : data.contractType === 'loan' ? '借用条款设置' : '续借条款设置'}</h2>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
                       <label className="block text-sm text-slate-700 mb-1">合同编号 <span className="text-red-500">*</span></label>
@@ -991,7 +1083,7 @@ export default function App() {
                           <input type="number" value={data.warrantyMonths} onChange={e => setData(prev => ({ ...prev, warrantyMonths: parseInt(e.target.value) || 0 }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
                         </div>
                       </>
-                    ) : (
+                    ) : data.contractType === 'loan' ? (
                       <>
                         <div>
                           <label className="block text-sm font-semibold text-slate-700 mb-1">借用开始日期 <span className="text-red-500">*</span></label>
@@ -1002,9 +1094,28 @@ export default function App() {
                           <input type="date" value={data.loanEndDate} onChange={e => setData(prev => ({ ...prev, loanEndDate: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
                         </div>
                       </>
+                    ) : (
+                      <>
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-1">原借用合同号 <span className="text-red-500">*</span></label>
+                          <input type="text" value={data.originalContractNumber || ''} onChange={e => setData(prev => ({ ...prev, originalContractNumber: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none font-mono" placeholder="例如 FO26-A0828" />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-1">原借出日期 <span className="text-red-500">*</span></label>
+                          <input type="date" value={data.originalLoanStartDate || ''} onChange={e => setData(prev => ({ ...prev, originalLoanStartDate: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-1">原到期日期 <span className="text-red-500">*</span></label>
+                          <input type="date" value={data.originalLoanEndDate || ''} onChange={e => setData(prev => ({ ...prev, originalLoanEndDate: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-1">续借后到期日期 <span className="text-red-500">*</span></label>
+                          <input type="date" value={data.renewalEndDate || ''} onChange={e => setData(prev => ({ ...prev, renewalEndDate: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
+                        </div>
+                      </>
                     )}
                     
-                    <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
+                    {data.contractType !== 'renewal' && <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
                       <div>
                         <label className="block text-sm font-semibold text-slate-700 mb-1">{data.contractType === 'sales' ? '交货地点' : '借用设备提取地点'} <span className="text-red-500">*</span></label>
                         <div className="flex gap-6 mt-2">
@@ -1033,7 +1144,7 @@ export default function App() {
                           placeholder="请输入详细交货地址"
                         />
                       </div>
-                    </div>
+                    </div>}
                   </div>
                   <div className="mt-8 flex justify-between">
                     <button onClick={() => setStep(1)} className="px-8 py-3 border border-slate-200 text-slate-600 rounded-xl font-bold hover:bg-slate-50 transition-all">上一步</button>
@@ -1045,8 +1156,8 @@ export default function App() {
               {step === 3 && (
                 <motion.div key="step3" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="bg-white rounded-2xl p-8 shadow-sm border border-slate-100">
                   <div className="flex items-center justify-between mb-6">
-                    <h2 className="text-xl font-bold flex items-center gap-2"><Package className="text-blue-600" /> {data.contractType === 'sales' ? '产品采购清单' : '借用产品清单'}</h2>
-                    <button onClick={addProduct} className="text-sm font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 bg-blue-50 px-3 py-1.5 rounded-lg transition-all"><Plus className="w-4 h-4" /> 添加产品</button>
+                    <h2 className="text-xl font-bold flex items-center gap-2"><Package className="text-blue-600" /> {data.contractType === 'sales' ? '产品采购清单' : data.contractType === 'loan' ? '借用产品清单' : '续借设备清单'}</h2>
+                    <button onClick={addProduct} disabled={data.contractType === 'renewal' && data.products.length >= 4} className="text-sm font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 bg-blue-50 px-3 py-1.5 rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"><Plus className="w-4 h-4" /> 添加产品{data.contractType === 'renewal' ? `（${data.products.length}/4）` : ''}</button>
                   </div>
                   <div className="space-y-4">
                     {data.products.map((product, index) => (
@@ -1159,7 +1270,7 @@ export default function App() {
                                 <input type="text" value={product.remarks} onChange={e => handleProductChange(index, 'remarks', e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none bg-white" />
                               </div>
                             </>
-                          ) : (
+                          ) : data.contractType === 'loan' ? (
                             <>
                               <div>
                                 <label className="block text-xs font-bold text-slate-400 mb-1 uppercase">设备售价 (元)</label>
@@ -1174,15 +1285,76 @@ export default function App() {
                                 <input type="text" value={product.remarks} onChange={e => handleProductChange(index, 'remarks', e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none bg-white" />
                               </div>
                             </>
+                          ) : (
+                            <>
+                              <div className="md:col-span-2">
+                                <label className="block text-xs font-bold text-slate-400 mb-1 uppercase">整机序列号</label>
+                                <input type="text" value={product.equipmentSerialNumber || ''} onChange={e => handleProductChange(index, 'equipmentSerialNumber', e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none bg-white font-mono" placeholder="请输入整机序列号" />
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-xs font-bold text-slate-400 mb-1 uppercase">SN 码</label>
+                                <input type="text" value={product.snCode || ''} onChange={e => handleProductChange(index, 'snCode', e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none bg-white font-mono" placeholder="请输入 SN 码" />
+                              </div>
+                            </>
                           )}
                         </div>
                       </div>
                     ))}
                   </div>
+                  {data.contractType === 'renewal' && (
+                    <div className="mt-6 space-y-6 rounded-2xl border border-blue-100 bg-blue-50/40 p-5">
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 mb-2">设备使用状态 <span className="text-red-500">*</span></label>
+                        <div className="flex flex-wrap gap-3">
+                          {(['使用中', '闲置', '已售出', '未拆封'] as const).map(status => (
+                            <label key={status} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                              <input type="radio" name="renewalUsageStatus" checked={data.renewalUsageStatus === status} onChange={() => setData(prev => ({ ...prev, renewalUsageStatus: status }))} />
+                              {status}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 mb-2">应用行业 <span className="text-red-500">*</span></label>
+                        <div className="flex flex-wrap gap-3">
+                          {(['一般工业', '传统工业', '教育', '新零售', '医疗', '其他'] as const).map(industry => (
+                            <label key={industry} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                              <input type="radio" name="renewalIndustry" checked={data.renewalIndustry === industry} onChange={() => setData(prev => ({ ...prev, renewalIndustry: industry }))} />
+                              {industry}
+                            </label>
+                          ))}
+                        </div>
+                        {data.renewalIndustry === '其他' && (
+                          <input type="text" value={data.renewalIndustryOther || ''} onChange={e => setData(prev => ({ ...prev, renewalIndustryOther: e.target.value }))} className="mt-3 w-full px-3 py-2 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none bg-white" placeholder="请输入其他行业" />
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 mb-2">应用场景描述 <span className="text-red-500">*</span></label>
+                        <textarea value={data.renewalApplicationScene || ''} onChange={e => setData(prev => ({ ...prev, renewalApplicationScene: e.target.value }))} className="min-h-24 w-full px-3 py-2 rounded-lg border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none bg-white" placeholder="例如：焊接项目、上下料测试、教学演示等" />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 mb-2">使用图片或视频截图（最多 3 张）</label>
+                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-bold text-blue-600 border border-blue-200 hover:bg-blue-50">
+                          <Upload className="w-4 h-4" /> 上传图片
+                          <input type="file" accept="image/png,image/jpeg" multiple onChange={handleRenewalImagesUpload} className="hidden" disabled={renewalImages.length >= 3} />
+                        </label>
+                        {renewalImages.length > 0 && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {renewalImages.map((image, index) => (
+                              <span key={`${image.name}-${index}`} className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600">
+                                {image.name}
+                                <button type="button" onClick={() => setRenewalImages(prev => prev.filter((_, imageIndex) => imageIndex !== index))} className="text-red-500" aria-label={`删除图片 ${image.name}`}><X className="w-3 h-3" /></button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <div className="mt-8 flex justify-between">
                     <button onClick={() => setStep(2)} className="px-8 py-3 border border-slate-200 text-slate-600 rounded-xl font-bold hover:bg-slate-50 transition-all">上一步</button>
                     <button onClick={handleGenerate} disabled={isGenerating} className="px-10 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-all flex items-center gap-2 shadow-lg shadow-blue-100 disabled:opacity-50">
-                      {isGenerating ? '正在生成...' : '生成并下载合同'} <Download className="w-5 h-5" />
+                      {isGenerating ? '正在生成...' : data.contractType === 'renewal' ? '生成并下载两个文件' : '生成并下载合同'} <Download className="w-5 h-5" />
                     </button>
                   </div>
                 </motion.div>
@@ -1192,17 +1364,24 @@ export default function App() {
 
           <div className="space-y-6">
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100">
-              <h3 className="text-lg font-bold mb-4 flex items-center gap-2 text-slate-800"><CheckCircle2 className="w-5 h-5 text-blue-600" /> {data.contractType === 'sales' ? '费用预览' : '借用信息'}</h3>
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2 text-slate-800"><CheckCircle2 className="w-5 h-5 text-blue-600" /> {data.contractType === 'sales' ? '费用预览' : data.contractType === 'loan' ? '借用信息' : '续借信息'}</h3>
               <div className="space-y-4">
                 {data.contractType === 'sales' ? (
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-slate-500">含税总金额</span>
                     <span className="text-xl text-blue-600">¥ {totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                   </div>
-                ) : (
+                ) : data.contractType === 'loan' ? (
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between"><span className="text-slate-500">设备金额（单价）</span><span className="text-blue-600">¥ {(data.products[0]?.unitPriceIncTax || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span></div>
                     <div className="flex justify-between"><span className="text-slate-500">设备押金（总价）</span><span className="text-blue-600">¥ {totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span></div>
+                  </div>
+                ) : (
+                  <div className="space-y-2 text-sm">
+                    <div className="flex justify-between gap-3"><span className="text-slate-500">原合同号</span><span className="text-blue-600 font-mono">{data.originalContractNumber || '未填写'}</span></div>
+                    <div className="flex justify-between gap-3"><span className="text-slate-500">原到期日</span><span className="text-slate-700">{data.originalLoanEndDate || '未填写'}</span></div>
+                    <div className="flex justify-between gap-3"><span className="text-slate-500">新到期日</span><span className="text-blue-600">{data.renewalEndDate || '未填写'}</span></div>
+                    <div className="pt-2 text-xs text-slate-500">将生成续借合同（Word）和借用调研表（Excel）</div>
                   </div>
                 )}
                 <div className="p-4 bg-slate-50 rounded-xl space-y-2 text-xs">
@@ -1214,9 +1393,11 @@ export default function App() {
             <div className="bg-blue-600 rounded-2xl p-6 text-white shadow-lg shadow-blue-100">
               <h4 className="font-bold mb-3 flex items-center gap-2"><FileText className="w-5 h-5" /> 模板说明</h4>
               <p className="text-sm text-blue-100 leading-relaxed">
-                {data.contractType === 'sales' 
+                {data.contractType === 'sales'
                   ? '当前正在使用《法奥产品采购合同》标准模板。客户作为甲方，法奥作为乙方。'
-                  : '当前正在使用《法奥产品借用合同》标准模板。法奥作为甲方，客户作为乙方。'}
+                  : data.contractType === 'loan'
+                    ? '当前正在使用《法奥产品借用合同》标准模板。法奥作为甲方，客户作为乙方。'
+                    : '当前将同时生成《借续补充协议》和《产品借用情况调研报告》。法奥作为甲方，客户作为乙方。'}
               </p>
             </div>
           </div>

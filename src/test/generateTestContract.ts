@@ -100,6 +100,44 @@ export const testLoanContractData: ContractData = {
   equipmentDeposit: 5000
 };
 
+// 续借合同与调研表测试数据
+export const testRenewalContractData: ContractData = {
+  ...testLoanContractData,
+  contractNumber: 'F026-A1050',
+  signingDate: '2026-11-23',
+  contractType: 'renewal',
+  originalContractNumber: 'FO26-A0828',
+  originalLoanStartDate: '2026-08-01',
+  originalLoanEndDate: '2026-11-20',
+  renewalEndDate: '2027-01-30',
+  renewalUsageStatus: '使用中',
+  renewalIndustry: '一般工业',
+  renewalIndustryOther: '',
+  renewalApplicationScene: '焊接项目与产线测试',
+  products: [
+    {
+      name: 'FR3WML协作机器人',
+      unit: '台',
+      quantity: 1,
+      unitPriceIncTax: 0,
+      taxRate: 0,
+      remarks: '续借设备',
+      equipmentSerialNumber: 'M2-3L-26-11-00001',
+      snCode: 'SN.1826001-000001-01',
+    },
+    {
+      name: 'FR5WML协作机器人',
+      unit: '台',
+      quantity: 2,
+      unitPriceIncTax: 0,
+      taxRate: 0,
+      remarks: '续借设备',
+      equipmentSerialNumber: 'M2-5L-26-11-00002',
+      snCode: 'SN.1826001-000002-01',
+    },
+  ],
+};
+
 // 生成测试合同
 export async function generateTestSalesContract() {
   console.log('生成销售合同测试数据...');
