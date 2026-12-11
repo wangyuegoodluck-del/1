@@ -1,6 +1,7 @@
-import { Document, Packer, Paragraph, TextRun, AlignmentType, Table, TableLayoutType, TableRow, TableCell, WidthType, BorderStyle, Header, Footer, PageNumber, VerticalAlign, HeadingLevel, Tab, TabStopType, ImageRun, IImageOptions } from 'docx';
+import { Document, Paragraph, TextRun, AlignmentType, Table, TableLayoutType, TableRow, TableCell, WidthType, BorderStyle, Header, Footer, PageNumber, VerticalAlign, HeadingLevel, Tab, TabStopType, ImageRun, IImageOptions } from 'docx';
 import { LOGO_BASE64 } from '../constants';
 import { downloadBlob } from './downloadFile';
+import { packContractDocument } from './docxTableAlignment';
 
 function getLogoUint8(): Uint8Array {
   try {
@@ -718,7 +719,7 @@ export const generateContract = async (data: ContractData) => {
   console.log('Generating document with docx...');
   
   // 使用 toBlob() 代替 toBuffer()，避免 NodeBuffer 在浏览器中报错
-  const blob = await Packer.toBlob(doc);
+  const blob = await packContractDocument(doc);
   console.log('Document blob created, size:', blob.size);
   
   // 注意：Packer.toBlob() 生成的文档不包含保护设置

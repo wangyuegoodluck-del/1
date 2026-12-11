@@ -1,7 +1,8 @@
-import { Document, Packer, Paragraph, TextRun, AlignmentType, Table, TableLayoutType, TableRow, TableCell, WidthType, BorderStyle, Header, Footer, PageNumber, VerticalAlign, HeadingLevel, ImageRun, IImageOptions, Tab, TabStopType } from 'docx';
+import { Document, Paragraph, TextRun, AlignmentType, Table, TableLayoutType, TableRow, TableCell, WidthType, BorderStyle, Header, Footer, PageNumber, VerticalAlign, HeadingLevel, ImageRun, IImageOptions, Tab, TabStopType } from 'docx';
 import { LOGO_BASE64 } from '../constants';
 import { ContractData } from './contractGenerator';
 import { downloadBlob } from './downloadFile';
+import { packContractDocument } from './docxTableAlignment';
 
 function getLogoUint8(): Uint8Array {
   try {
@@ -775,7 +776,7 @@ export const generateContract = async (data: ContractData) => {
   console.log('Generating loan contract document...');
   
   // 使用 toBlob() 代替 toBuffer()，避免 NodeBuffer 在浏览器中报错
-  const blob = await Packer.toBlob(doc);
+  const blob = await packContractDocument(doc);
   console.log('Document blob created, size:', blob.size);
   
   const inferShortName = (name: string) => {

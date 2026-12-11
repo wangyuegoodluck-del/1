@@ -2,7 +2,6 @@ import {
   AlignmentType,
   BorderStyle,
   Document,
-  Packer,
   Paragraph,
   Table,
   TableCell,
@@ -13,6 +12,7 @@ import {
 } from 'docx';
 import type { ContractData, PartyInfo } from './contractGenerator';
 import { downloadBlob } from './downloadFile';
+import { packContractDocument } from './docxTableAlignment';
 
 const CONTENT_WIDTH = 9638;
 
@@ -154,6 +154,6 @@ export function getRenewalAgreementFileName(data: ContractData): string {
 }
 
 export async function generateRenewalAgreement(data: ContractData): Promise<void> {
-  const blob = await Packer.toBlob(createRenewalAgreementDocument(data));
+  const blob = await packContractDocument(createRenewalAgreementDocument(data));
   downloadBlob(blob, getRenewalAgreementFileName(data));
 }
