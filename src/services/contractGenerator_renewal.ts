@@ -154,6 +154,8 @@ export function getRenewalAgreementFileName(data: ContractData): string {
 }
 
 export async function generateRenewalAgreement(data: ContractData): Promise<void> {
-  const blob = await packContractDocument(createRenewalAgreementDocument(data));
+  const blob = await packContractDocument(createRenewalAgreementDocument(data), {
+    rightAlignedTableIndexes: [0],
+  });
   downloadBlob(blob, getRenewalAgreementFileName(data));
 }

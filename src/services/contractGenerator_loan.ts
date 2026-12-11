@@ -776,7 +776,10 @@ export const generateContract = async (data: ContractData) => {
   console.log('Generating loan contract document...');
   
   // 使用 toBlob() 代替 toBuffer()，避免 NodeBuffer 在浏览器中报错
-  const blob = await packContractDocument(doc);
+  const blob = await packContractDocument(doc, {
+    centeredTableIndexes: [0],
+    rightAlignedTableIndexes: [1],
+  });
   console.log('Document blob created, size:', blob.size);
   
   const inferShortName = (name: string) => {

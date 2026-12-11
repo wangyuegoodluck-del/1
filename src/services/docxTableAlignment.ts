@@ -2,6 +2,7 @@ import { Document, Packer } from 'docx';
 import JSZip from 'jszip';
 
 const DOCX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const TABLE_PATTERN = /<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>/g;
 const TABLE_CELL_PATTERN = /<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/g;
 const PARAGRAPH_PATTERN = /<w:p\b[^>]*>[\s\S]*?<\/w:p>/g;
 const VERTICAL_ALIGNMENT_PATTERN = /<w:vAlign\b[^>]*(?:\/>|>[\s\S]*?<\/w:vAlign>)/g;
@@ -23,6 +24,24 @@ function centerParagraphXml(paragraphXml: string): string {
   }
 
   return paragraphXml.replace(/<w:p\b[^>]*>/, match => `${match}<w:pPr>${centeredAlignment}</w:pPr>`);
+}
+
+function rightAlignParagraphXml(paragraphXml: string): string {
+  const rightAlignment = '<w:jc w:val="right"/>';
+  const paragraphProperties = paragraphXml.match(/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/)?.[0];
+
+  if (paragraphProperties) {
+    const rightAlignedProperties = paragraphProperties
+      .replace(PARAGRAPH_ALIGNMENT_PATTERN, '')
+      .replace('</w:pPr>', `${rightAlignment}</w:pPr>`);
+    return paragraphXml.replace(paragraphProperties, rightAlignedProperties);
+  }
+
+  if (/<w:pPr\b[^>]*\/>/.test(paragraphXml)) {
+    return paragraphXml.replace(/<w:pPr\b[^>]*\/>/, `<w:pPr>${rightAlignment}</w:pPr>`);
+  }
+
+  return paragraphXml.replace(/<w:p\b[^>]*>/, match => `${match}<w:pPr>${rightAlignment}</w:pPr>`);
 }
 
 function centerTableCellXml(cellXml: string): string {
@@ -54,22 +73,48 @@ export function centerAllTableCellsInXml(xml: string): string {
   return xml.replace(TABLE_CELL_PATTERN, centerTableCellXml);
 }
 
-export async function centerAllDocxTableCells(blob: Blob): Promise<Blob> {
-  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
-  const tableBearingParts = Object.keys(zip.files).filter(path => (
-    /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/.test(path)
-  ));
+function rightAlignAllTableParagraphsInXml(xml: string): string {
+  return xml.replace(PARAGRAPH_PATTERN, rightAlignParagraphXml);
+}
 
-  await Promise.all(tableBearingParts.map(async path => {
-    const file = zip.file(path);
-    if (!file) return;
-    const xml = await file.async('string');
-    zip.file(path, centerAllTableCellsInXml(xml));
-  }));
+export interface ContractTableAlignmentOptions {
+  centeredTableIndexes?: number[];
+  rightAlignedTableIndexes?: number[];
+}
+
+export function alignContractTablesInXml(
+  xml: string,
+  options: ContractTableAlignmentOptions,
+): string {
+  const centeredIndexes = new Set(options.centeredTableIndexes ?? []);
+  const rightAlignedIndexes = new Set(options.rightAlignedTableIndexes ?? []);
+  let tableIndex = 0;
+
+  return xml.replace(TABLE_PATTERN, tableXml => {
+    const currentIndex = tableIndex++;
+    if (centeredIndexes.has(currentIndex)) return centerAllTableCellsInXml(tableXml);
+    if (rightAlignedIndexes.has(currentIndex)) return rightAlignAllTableParagraphsInXml(tableXml);
+    return tableXml;
+  });
+}
+
+export async function alignContractDocxTables(
+  blob: Blob,
+  options: ContractTableAlignmentOptions,
+): Promise<Blob> {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+  const documentXml = zip.file('word/document.xml');
+  if (documentXml) {
+    const xml = await documentXml.async('string');
+    zip.file('word/document.xml', alignContractTablesInXml(xml, options));
+  }
 
   return zip.generateAsync({ type: 'blob', mimeType: DOCX_MIME_TYPE });
 }
 
-export async function packContractDocument(document: Document): Promise<Blob> {
-  return centerAllDocxTableCells(await Packer.toBlob(document));
+export async function packContractDocument(
+  document: Document,
+  options: ContractTableAlignmentOptions,
+): Promise<Blob> {
+  return alignContractDocxTables(await Packer.toBlob(document), options);
 }

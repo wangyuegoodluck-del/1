@@ -725,7 +725,10 @@ export const generateContract = async (data: ContractData) => {
   console.log('Generating document with docx...');
   
   // 使用 toBlob() 代替 toBuffer()，避免 NodeBuffer 在浏览器中报错
-  const blob = await packContractDocument(doc);
+  const blob = await packContractDocument(doc, {
+    centeredTableIndexes: [0],
+    rightAlignedTableIndexes: [2],
+  });
   console.log('Document blob created, size:', blob.size);
   
   // 注意：Packer.toBlob() 生成的文档不包含保护设置

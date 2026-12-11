@@ -15,7 +15,7 @@ import {
 import JSZip from 'jszip';
 import { packContractDocument } from '../src/services/docxTableAlignment';
 
-test('all generated DOCX table cells are horizontally and vertically centered', async () => {
+test('only product tables are centered while signature tables are right aligned', async () => {
   const document = new Document({
     sections: [{
       children: [
@@ -45,11 +45,43 @@ test('all generated DOCX table cells are horizontally and vertically centered', 
             ],
           })],
         }),
+        new Table({
+          rows: [new TableRow({
+            children: [
+              new TableCell({
+                children: [new Paragraph({
+                  children: [new TextRun('contact details')],
+                  alignment: AlignmentType.LEFT,
+                })],
+                verticalAlign: VerticalAlign.BOTTOM,
+              }),
+            ],
+          })],
+        }),
+        new Table({
+          rows: [new TableRow({
+            children: [
+              new TableCell({
+                children: [new Paragraph({
+                  children: [new TextRun('party A signature')],
+                  alignment: AlignmentType.LEFT,
+                })],
+                verticalAlign: VerticalAlign.TOP,
+              }),
+              new TableCell({
+                children: [new Paragraph({ children: [new TextRun('party B signature')] })],
+              }),
+            ],
+          })],
+        }),
       ],
     }],
   });
 
-  const blob = await packContractDocument(document);
+  const blob = await packContractDocument(document, {
+    centeredTableIndexes: [0],
+    rightAlignedTableIndexes: [2],
+  });
   const output = process.env.CONTRACT_TEST_OUTPUT_DIR;
   if (output) {
     await mkdir(output, { recursive: true });
@@ -57,7 +89,9 @@ test('all generated DOCX table cells are horizontally and vertically centered', 
   }
   const zip = await JSZip.loadAsync(await blob.arrayBuffer());
   const xml = await zip.file('word/document.xml')!.async('string');
-  const cells = [...xml.matchAll(/<w:tc>.*?<\/w:tc>/gs)].map(match => match[0]);
+  const tables = [...xml.matchAll(/<w:tbl>.*?<\/w:tbl>/gs)].map(match => match[0]);
+  assert.equal(tables.length, 3);
+  const cells = [...tables[0].matchAll(/<w:tc>.*?<\/w:tc>/gs)].map(match => match[0]);
 
   assert.equal(cells.length, 2);
   for (const cell of cells) {
@@ -70,6 +104,19 @@ test('all generated DOCX table cells are horizontally and vertically centered', 
       assert.doesNotMatch(paragraph, /<w:jc w:val="(?:left|right|both)"\/>/);
     }
   }
+
+  assert.match(tables[1], /<w:jc w:val="left"\/>/);
+  assert.match(tables[1], /<w:vAlign w:val="bottom"\/>/);
+  assert.doesNotMatch(tables[1], /<w:jc w:val="(?:center|right)"\/>/);
+
+  const signatureCells = [...tables[2].matchAll(/<w:tc>.*?<\/w:tc>/gs)].map(match => match[0]);
+  assert.equal(signatureCells.length, 2);
+  for (const cell of signatureCells) {
+    assert.match(cell, /<w:jc w:val="right"\/>/);
+    assert.doesNotMatch(cell, /<w:jc w:val="(?:left|center|both)"\/>/);
+  }
+  assert.match(signatureCells[0], /<w:vAlign w:val="top"\/>/);
+  assert.doesNotMatch(signatureCells[0], /<w:vAlign w:val="center"\/>/);
 
   const outsideParagraph = xml.match(/<w:p>.*?outside table.*?<\/w:p>/s)?.[0];
   assert.ok(outsideParagraph);
