@@ -60,6 +60,10 @@ export default function App() {
     deliveryLocation: '甲方',
     deliveryAddress: '',
     contractType: 'sales',
+    salesContractMode: 'standard',
+    loanConversionOriginalContractNumber: '',
+    loanConversionDepositDescription: '免押金',
+    loanConversionProductDescription: '',
     loanStartDate: new Date().toISOString().split('T')[0],
     loanEndDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     equipmentAmount: 0,
@@ -447,6 +451,15 @@ export default function App() {
   const removeProduct = (index: number) => { if (data.products.length > 1) setData(prev => ({ ...prev, products: prev.products.filter((_, i) => i !== index) })); };
 
   const handleGenerate = async () => {
+    if (
+      data.contractType === 'sales'
+      && data.salesContractMode === 'loan-conversion'
+      && !data.loanConversionOriginalContractNumber?.trim()
+    ) {
+      setStep(2);
+      alert('请先填写原借用合同号。');
+      return;
+    }
     setIsGenerating(true);
     setHistoryStatus('');
     console.log('Starting contract generation...', data);
@@ -643,13 +656,13 @@ export default function App() {
           ) : (
             <>
               {/* 合同类型选择 */}
-              <div className="px-6 py-3 bg-slate-50/60 border-t border-slate-100 flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <span className="text-sm font-medium text-slate-600">合同类型：</span>
-                  <div className="flex items-center gap-2 bg-white rounded-lg p-1 border border-slate-200">
+              <div className="flex flex-col gap-3 border-t border-slate-100 bg-slate-50/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                  <span className="shrink-0 text-sm font-medium text-slate-600">合同类型：</span>
+                  <div className="grid w-full grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-white p-1 sm:w-auto sm:gap-2">
                     <button
                       onClick={() => setData(prev => ({ ...prev, contractType: 'sales', contractNumber: 'FS26-A0' }))}
-                      className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${
+                      className={`whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-medium transition-all sm:px-4 ${
                         data.contractType === 'sales' 
                           ? 'bg-blue-600 text-white shadow-sm' 
                           : 'text-slate-600 hover:bg-slate-50'
@@ -659,7 +672,7 @@ export default function App() {
                     </button>
                     <button
                       onClick={() => setData(prev => ({ ...prev, contractType: 'loan', contractNumber: 'FO26-A0' }))}
-                      className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${
+                      className={`whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-medium transition-all sm:px-4 ${
                         data.contractType === 'loan' 
                           ? 'bg-blue-600 text-white shadow-sm' 
                           : 'text-slate-600 hover:bg-slate-50'
@@ -669,7 +682,7 @@ export default function App() {
                     </button>
                     <button
                       onClick={() => setData(prev => ({ ...prev, contractType: 'renewal', contractNumber: 'F026-A0' }))}
-                      className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${
+                      className={`whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-medium transition-all sm:px-4 ${
                         data.contractType === 'renewal'
                           ? 'bg-blue-600 text-white shadow-sm'
                           : 'text-slate-600 hover:bg-slate-50'
@@ -679,9 +692,9 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <div className="text-xs text-slate-400">
+                <div className="text-xs text-slate-400 sm:text-right">
                   {data.contractType === 'sales'
-                    ? '产品采购合同'
+                    ? data.salesContractMode === 'loan-conversion' ? '产品采购合同 · 借用转销售' : '产品采购合同'
                     : data.contractType === 'loan'
                       ? '产品借用合同'
                       : '续借补充协议 + 借用调研表'}
@@ -1054,6 +1067,38 @@ export default function App() {
               {step === 2 && (
                 <motion.div key="step2" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="bg-white rounded-2xl p-8 shadow-sm border border-slate-100">
                   <h2 className="text-xl font-bold mb-6 flex items-center gap-2"><Hash className="text-blue-600" /> {data.contractType === 'sales' ? '合同基本条款' : data.contractType === 'loan' ? '借用条款设置' : '续借条款设置'}</h2>
+                  {data.contractType === 'sales' && (
+                    <div className="mb-6 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+                      <div className="mb-3 text-sm font-semibold text-slate-700">销售合同选型</div>
+                      <div className="flex flex-wrap gap-2" role="group" aria-label="销售合同选型">
+                        <button
+                          type="button"
+                          onClick={() => setData(prev => ({ ...prev, salesContractMode: 'standard' }))}
+                          className={`rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
+                            data.salesContractMode !== 'loan-conversion'
+                              ? 'bg-blue-600 text-white shadow-sm'
+                              : 'bg-white text-slate-600 border border-slate-200 hover:border-blue-300'
+                          }`}
+                        >
+                          标准销售
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setData(prev => ({ ...prev, salesContractMode: 'loan-conversion' }))}
+                          className={`rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
+                            data.salesContractMode === 'loan-conversion'
+                              ? 'bg-amber-500 text-white shadow-sm'
+                              : 'bg-white text-slate-600 border border-slate-200 hover:border-amber-300'
+                          }`}
+                        >
+                          借用转销售
+                        </button>
+                      </div>
+                      <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                        借用转销售会沿用销售合同主体，并在付款条款中写明原借用关系和设备现状。
+                      </p>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
                       <label className="block text-sm text-slate-700 mb-1">合同编号 <span className="text-red-500">*</span></label>
@@ -1070,10 +1115,23 @@ export default function App() {
                           <label className="block text-sm font-semibold text-slate-700 mb-1">交货周期 (天) <span className="text-red-500">*</span></label>
                           <input type="number" value={data.deliveryDays} onChange={e => setData(prev => ({ ...prev, deliveryDays: parseInt(e.target.value) || 0 }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
                         </div>
-                        <div>
-                          <label className="block text-sm font-semibold text-slate-700 mb-1">提货截止日期 <span className="text-red-500">*</span></label>
-                          <input type="date" value={data.completionDate} onChange={e => setData(prev => ({ ...prev, completionDate: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
-                        </div>
+                        {data.salesContractMode !== 'loan-conversion' ? (
+                          <div>
+                            <label className="block text-sm font-semibold text-slate-700 mb-1">提货截止日期 <span className="text-red-500">*</span></label>
+                            <input type="date" value={data.completionDate} onChange={e => setData(prev => ({ ...prev, completionDate: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
+                          </div>
+                        ) : (
+                          <div>
+                            <label className="block text-sm font-semibold text-slate-700 mb-1">原借用合同号 <span className="text-red-500">*</span></label>
+                            <input
+                              type="text"
+                              value={data.loanConversionOriginalContractNumber || ''}
+                              onChange={e => setData(prev => ({ ...prev, loanConversionOriginalContractNumber: e.target.value }))}
+                              className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none font-mono"
+                              placeholder="例如 FO26-A0368"
+                            />
+                          </div>
+                        )}
                         <div>
                           <label className="block text-sm font-semibold text-slate-700 mb-1">付款期限 (天) <span className="text-red-500">*</span></label>
                           <input type="number" value={data.paymentDays} onChange={e => setData(prev => ({ ...prev, paymentDays: parseInt(e.target.value) || 0 }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
@@ -1082,6 +1140,30 @@ export default function App() {
                           <label className="block text-sm font-semibold text-slate-700 mb-1">质保期限 (月) <span className="text-red-500">*</span></label>
                           <input type="number" value={data.warrantyMonths} onChange={e => setData(prev => ({ ...prev, warrantyMonths: parseInt(e.target.value) || 0 }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
                         </div>
+                        {data.salesContractMode === 'loan-conversion' && (
+                          <>
+                            <div>
+                              <label className="block text-sm font-semibold text-slate-700 mb-1">原借用押金情况</label>
+                              <input
+                                type="text"
+                                value={data.loanConversionDepositDescription || ''}
+                                onChange={e => setData(prev => ({ ...prev, loanConversionDepositDescription: e.target.value }))}
+                                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
+                                placeholder="例如：免押金、已付押金5000元"
+                              />
+                            </div>
+                            <div className="md:col-span-2">
+                              <label className="block text-sm font-semibold text-slate-700 mb-1">原借用设备描述</label>
+                              <input
+                                type="text"
+                                value={data.loanConversionProductDescription || ''}
+                                onChange={e => setData(prev => ({ ...prev, loanConversionProductDescription: e.target.value }))}
+                                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
+                                placeholder="例如：1台FR3机器人（高精度版本）；留空则按产品清单自动生成"
+                              />
+                            </div>
+                          </>
+                        )}
                       </>
                     ) : data.contractType === 'loan' ? (
                       <>
@@ -1115,7 +1197,7 @@ export default function App() {
                       </>
                     )}
                     
-                    {data.contractType !== 'renewal' && <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
+                    {(data.contractType === 'loan' || (data.contractType === 'sales' && data.salesContractMode !== 'loan-conversion')) && <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
                       <div>
                         <label className="block text-sm font-semibold text-slate-700 mb-1">{data.contractType === 'sales' ? '交货地点' : '借用设备提取地点'} <span className="text-red-500">*</span></label>
                         <div className="flex gap-6 mt-2">
@@ -1156,7 +1238,7 @@ export default function App() {
               {step === 3 && (
                 <motion.div key="step3" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="bg-white rounded-2xl p-8 shadow-sm border border-slate-100">
                   <div className="flex items-center justify-between mb-6">
-                    <h2 className="text-xl font-bold flex items-center gap-2"><Package className="text-blue-600" /> {data.contractType === 'sales' ? '产品采购清单' : data.contractType === 'loan' ? '借用产品清单' : '续借设备清单'}</h2>
+                    <h2 className="text-xl font-bold flex items-center gap-2"><Package className="text-blue-600" /> {data.contractType === 'sales' ? data.salesContractMode === 'loan-conversion' ? '借用转销售产品清单' : '产品采购清单' : data.contractType === 'loan' ? '借用产品清单' : '续借设备清单'}</h2>
                     <button onClick={addProduct} disabled={data.contractType === 'renewal' && data.products.length >= 4} className="text-sm font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 bg-blue-50 px-3 py-1.5 rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"><Plus className="w-4 h-4" /> 添加产品{data.contractType === 'renewal' ? `（${data.products.length}/4）` : ''}</button>
                   </div>
                   <div className="space-y-4">
@@ -1367,9 +1449,17 @@ export default function App() {
               <h3 className="text-lg font-bold mb-4 flex items-center gap-2 text-slate-800"><CheckCircle2 className="w-5 h-5 text-blue-600" /> {data.contractType === 'sales' ? '费用预览' : data.contractType === 'loan' ? '借用信息' : '续借信息'}</h3>
               <div className="space-y-4">
                 {data.contractType === 'sales' ? (
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-slate-500">含税总金额</span>
-                    <span className="text-xl text-blue-600">¥ {totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                  <div className="space-y-2 text-sm">
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">含税总金额</span>
+                      <span className="text-xl text-blue-600">¥ {totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    {data.salesContractMode === 'loan-conversion' && (
+                      <div className="flex justify-between gap-3">
+                        <span className="text-slate-500">原借用合同号</span>
+                        <span className="font-mono text-amber-600">{data.loanConversionOriginalContractNumber || '未填写'}</span>
+                      </div>
+                    )}
                   </div>
                 ) : data.contractType === 'loan' ? (
                   <div className="space-y-2 text-sm">
@@ -1394,7 +1484,9 @@ export default function App() {
               <h4 className="font-bold mb-3 flex items-center gap-2"><FileText className="w-5 h-5" /> 模板说明</h4>
               <p className="text-sm text-blue-100 leading-relaxed">
                 {data.contractType === 'sales'
-                  ? '当前正在使用《法奥产品采购合同》标准模板。客户作为甲方，法奥作为乙方。'
+                  ? data.salesContractMode === 'loan-conversion'
+                    ? '当前使用《法奥产品采购合同》的“借用转销售”选型，将自动写入原借用关系、设备现状接受和转销售终止条款。客户作为甲方，法奥作为乙方。'
+                    : '当前正在使用《法奥产品采购合同》标准模板。客户作为甲方，法奥作为乙方。'
                   : data.contractType === 'loan'
                     ? '当前正在使用《法奥产品借用合同》标准模板。法奥作为甲方，客户作为乙方。'
                     : '当前将同时生成《借续补充协议》和《产品借用情况调研报告》。法奥作为甲方，客户作为乙方。'}

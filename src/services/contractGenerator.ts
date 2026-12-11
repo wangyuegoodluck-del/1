@@ -57,6 +57,7 @@ export interface Product {
 }
 
 export type ContractType = 'sales' | 'loan' | 'renewal';
+export type SalesContractMode = 'standard' | 'loan-conversion';
 export type RenewalUsageStatus = '使用中' | '闲置' | '已售出' | '未拆封';
 export type RenewalIndustry = '一般工业' | '传统工业' | '教育' | '新零售' | '医疗' | '其他';
 
@@ -75,6 +76,14 @@ export interface ContractData {
   deliveryAddress: string;
   /** 合同类型：销售合同 / 借用合同 */
   contractType: ContractType;
+  /** 销售合同子类型：标准销售 / 借用转销售 */
+  salesContractMode?: SalesContractMode;
+  /** 借用转销售专用：原借用合同编号 */
+  loanConversionOriginalContractNumber?: string;
+  /** 借用转销售专用：押金情况描述，例如“免押金” */
+  loanConversionDepositDescription?: string;
+  /** 借用转销售专用：借用设备描述；留空时按产品清单自动生成 */
+  loanConversionProductDescription?: string;
   /** 借用合同专用：借用开始日期 */
   loanStartDate?: string;
   /** 借用合同专用：借用结束日期 */
@@ -146,7 +155,37 @@ function numberToChinese(n: number): string {
   return s.replace(/^元/, '零元');
 }
 
+function inferLoanConversionProductDescription(data: ContractData): string {
+  return data.products.map((product) => {
+    const precision = product.isPrecisionVersion ? '（高精度版本）' : '';
+    return `${product.quantity}${product.unit || '台'}${product.name}${precision}`;
+  }).join('、');
+}
+
+export function buildLoanConversionClause(data: ContractData): string {
+  const originalContractNumber = data.loanConversionOriginalContractNumber?.trim() || '【原借用合同号】';
+  const depositDescription = data.loanConversionDepositDescription?.trim() || '';
+  const productDescription = data.loanConversionProductDescription?.trim()
+    || inferLoanConversionProductDescription(data)
+    || '【借用设备】';
+  return `（3）双方确认，甲方此前依据${originalContractNumber}借用合同${depositDescription}借用乙方${productDescription}。现双方同意将该设备由借用转为销售，甲方接受设备当前状态，并按本合同约定支付相应货款。货款支付完成后，原借用关系终止。`;
+}
+
+export function getSalesContractFileName(data: ContractData): string {
+  const inferShortName = (name: string) => {
+    if (!name) return '';
+    return name.replace(/(有限公司|股份公司|责任公司|集团|公司|有限责任公司)$/, '');
+  };
+  const customerName = data.partyA.shortName || inferShortName(data.partyA.name);
+  const productSummary = data.products.length > 1
+    ? `${data.products[0].name}等`
+    : (data.products[0]?.name || '');
+  const modeSuffix = data.salesContractMode === 'loan-conversion' ? '借用转销售' : '';
+  return `${data.contractNumber} ${customerName} ${productSummary}${modeSuffix}.docx`;
+}
+
 export const generateContract = async (data: ContractData) => {
+  const isLoanConversion = data.salesContractMode === 'loan-conversion';
   const logoUint8 = data.customLogo ? base64ToUint8Array(data.customLogo) : getLogoUint8();
   const totalIncTax = data.products.reduce((sum, p) => sum + Math.round(p.quantity * p.unitPriceIncTax), 0);
   const totalTaxAmount = data.products.reduce((sum, p) => {
@@ -446,28 +485,35 @@ export const generateContract = async (data: ContractData) => {
           new Paragraph({ children: [new TextRun({ text: "2. 具体支付方式和时间如下：", size: 24 })], indent: { firstLine: 480 } }),
           new Paragraph({ children: [new TextRun({ text: `（1）采购合同签约日起，甲方于【${data.paymentDays}】个工作日内向乙方支付全额货款。`, size: 24 })], indent: { firstLine: 480 } }),
           new Paragraph({ children: [new TextRun({ text: "（2）乙方须在甲方支付全款及收到签收单后开具全额增值税发票。", size: 24 })], indent: { firstLine: 480 } }),
-          new Paragraph({ 
-            children: [
-              new TextRun({ text: `（3）乙方发货前，甲方需 100%付清货款，交货地点为【${data.deliveryLocation === '甲方' ? '☑甲方 ☐乙方' : '☐甲方 ☑乙方'}】所在地。即：【`, size: 24 }),
-              new TextRun({ text: data.deliveryAddress || "________________________________", size: 24, underline: {} }),
-              new TextRun({ text: "】。", size: 24 })
-            ], 
-            indent: { firstLine: 480 } 
-          }),
-          new Paragraph({ 
-            children: [new TextRun({ text: "    甲方支付货款时，需备注相应批次产品的合同号或订单单号。", size: 24 })], 
-            indent: { firstLine: 480 } 
-          }),
+          ...(isLoanConversion ? [
+            new Paragraph({
+              children: [new TextRun({ text: buildLoanConversionClause(data), size: 24 })],
+              indent: { firstLine: 480 },
+            }),
+          ] : [
+            new Paragraph({
+              children: [
+                new TextRun({ text: `（3）乙方发货前，甲方需 100%付清货款，交货地点为【${data.deliveryLocation === '甲方' ? '☑甲方 ☐乙方' : '☐甲方 ☑乙方'}】所在地。即：【`, size: 24 }),
+                new TextRun({ text: data.deliveryAddress || "________________________________", size: 24, underline: {} }),
+                new TextRun({ text: "】。", size: 24 })
+              ],
+              indent: { firstLine: 480 }
+            }),
+            new Paragraph({
+              children: [new TextRun({ text: "    甲方支付货款时，需备注相应批次产品的合同号或订单单号。", size: 24 })],
+              indent: { firstLine: 480 }
+            }),
+          ]),
           new Paragraph({ children: [new TextRun({ text: "（4）乙方为甲方提供技术文件以及设备使用保养手册。", size: 24 })], indent: { firstLine: 480 } }),
           new Paragraph({ children: [new TextRun({ text: "（5）本合同项下的销售产品所有权自货款全额付清之日起转移，甲方未按合同履行支付款项义务的，所有权仍属乙方，乙方有权拒绝一切售后服务并向甲方追讨货款及利息或者依法采取其他处置。", size: 24 })], indent: { firstLine: 480 } }),
-          new Paragraph({ 
+          ...(!isLoanConversion ? [new Paragraph({
             children: [
               new TextRun({ text: `3. 甲方需在 `, size: 24 }),
               new TextRun({ text: data.completionDate, size: 24, bold: true, underline: {} }),
               new TextRun({ text: ` 日之前完成提货。`, size: 24 })
             ],
             indent: { firstLine: 480 }
-          }),
+          })] : []),
 
           new Paragraph({ 
             children: [new TextRun({ text: "第三条 双方权利及义务与适用范围" })], 
@@ -678,17 +724,7 @@ export const generateContract = async (data: ContractData) => {
   // 注意：Packer.toBlob() 生成的文档不包含保护设置
   // 如需文档保护，需要在服务器端处理或使用其他方案
   console.log('Protected document blob created, triggering download...', blob);
-  const inferShortName = (name: string) => {
-    if (!name) return '';
-    return name.replace(/(有限公司|股份公司|责任公司|集团|公司|有限责任公司)$/, '');
-  };
-
-  const customerName = data.partyA.shortName || inferShortName(data.partyA.name);
-  const productSummary = data.products.length > 1 
-    ? `${data.products[0].name}等` 
-    : (data.products[0]?.name || '');
-  
-  const fileName = `${data.contractNumber} ${customerName} ${productSummary}.docx`;
+  const fileName = getSalesContractFileName(data);
   downloadBlob(blob, fileName);
   console.log('Download triggered');
 };
