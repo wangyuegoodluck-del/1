@@ -6,6 +6,7 @@ import {
 import { generateContract as generateSalesContract, ContractData, PartyInfo } from './services/contractGenerator';
 import { generateContract as generateLoanContract } from './services/contractGenerator_loan';
 import type { RenewalSurveyImage } from './services/renewalSurveyGenerator';
+import type { RenewalLedgerRow } from './services/renewalLedgerRecognition';
 import { identifyPartyA } from './services/aiService';
 import { User as FirebaseUser } from 'firebase/auth';
 import { LOGO_BASE64 } from './constants';
@@ -75,7 +76,10 @@ export default function App() {
     renewalUsageStatus: '使用中',
     renewalIndustry: '一般工业',
     renewalIndustryOther: '',
-    renewalApplicationScene: ''
+    renewalApplicationScene: '',
+    renewalDepartment: '',
+    renewalSalesperson: '',
+    renewalLedgerRemarks: ''
   });
 
   // Auth & Memory State
@@ -116,6 +120,9 @@ export default function App() {
   const [identifyError, setIdentifyError] = useState('');
   const [showTemplateSettings, setShowTemplateSettings] = useState(false);
   const [renewalImages, setRenewalImages] = useState<RenewalSurveyImage[]>([]);
+  const [renewalLedgerRows, setRenewalLedgerRows] = useState<RenewalLedgerRow[]>([]);
+  const [renewalLedgerStatus, setRenewalLedgerStatus] = useState('');
+  const [isRecognizingRenewalLedger, setIsRecognizingRenewalLedger] = useState(false);
   const [step, setStep] = useState(1);
   const [ocrSummary, setOcrSummary] = useState('');
   const [verifySummary, setVerifySummary] = useState<React.ReactNode>('');
@@ -431,6 +438,86 @@ export default function App() {
     })));
     setRenewalImages(prev => [...prev, ...additions].slice(0, 3));
     e.target.value = '';
+  };
+
+  const applyRenewalLedgerRow = (row: RenewalLedgerRow) => {
+    const normalizedCustomerName = row.customerName.replace(/\s+/g, '');
+    const rememberedCustomer = normalizedCustomerName
+      ? customers.find(customer => (
+          customer.name.replace(/\s+/g, '') === normalizedCustomerName
+          || customer.shortName?.replace(/\s+/g, '') === normalizedCustomerName
+        ))
+      : undefined;
+    const rememberedContact = rememberedCustomer?.contacts?.find(contact => contact.isDefault)
+      || rememberedCustomer?.contacts?.[0];
+    setData(prev => {
+      const firstProduct = prev.products[0] || {
+        name: '', unit: '台', quantity: 1, unitPriceIncTax: 0, taxRate: 0.13, remarks: '',
+      };
+      const customerChanged = Boolean(row.customerName && row.customerName !== prev.partyA.name);
+      const recognizedParty = rememberedCustomer ? {
+        name: rememberedCustomer.name,
+        shortName: rememberedCustomer.shortName,
+        taxId: rememberedCustomer.taxId,
+        address: rememberedCustomer.address || '',
+        phone: rememberedCustomer.phone || '',
+        bank: rememberedCustomer.bank || '',
+        account: rememberedCustomer.account || '',
+        bankCode: rememberedCustomer.bankCode || '',
+        signatory: rememberedContact?.name || '',
+        signatoryPhone: rememberedContact?.phone || '',
+        email: rememberedContact?.email || rememberedCustomer.email || '',
+      } : customerChanged ? { ...initialParty, name: row.customerName } : {
+        ...prev.partyA,
+        name: row.customerName || prev.partyA.name,
+      };
+      return {
+        ...prev,
+        partyA: recognizedParty,
+        originalContractNumber: row.contractNumber || prev.originalContractNumber,
+        originalLoanStartDate: row.loanDate || row.transferDate || prev.originalLoanStartDate,
+        originalLoanEndDate: row.returnDate || prev.originalLoanEndDate,
+        renewalDepartment: row.department || prev.renewalDepartment,
+        renewalSalesperson: row.salesperson || prev.renewalSalesperson,
+        renewalLedgerRemarks: row.remarks || prev.renewalLedgerRemarks,
+        products: [{
+          ...firstProduct,
+          name: row.model || firstProduct.name,
+          equipmentSerialNumber: row.serialNumber || firstProduct.equipmentSerialNumber,
+          quantity: row.quantity || firstProduct.quantity,
+          remarks: row.remarks || firstProduct.remarks,
+        }, ...prev.products.slice(1)],
+      };
+    });
+    setRenewalLedgerStatus(`已填入：${row.customerName || row.model || row.contractNumber}`);
+  };
+
+  const handleRenewalLedgerUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setRenewalLedgerStatus('截图不能超过 10MB。');
+      return;
+    }
+    setIsRecognizingRenewalLedger(true);
+    setRenewalLedgerRows([]);
+    setRenewalLedgerStatus('正在识别台账截图…');
+    try {
+      const { identifyRenewalLedgerScreenshot, prepareRenewalLedgerScreenshot } = await import('./services/renewalLedgerRecognition');
+      const imageBase64 = await prepareRenewalLedgerScreenshot(file);
+      const rows = await identifyRenewalLedgerScreenshot(imageBase64);
+      setRenewalLedgerRows(rows);
+      if (rows.length === 1) {
+        applyRenewalLedgerRow(rows[0]);
+      } else {
+        setRenewalLedgerStatus(`识别到 ${rows.length} 条记录，请选择本次续借对应的一条。`);
+      }
+    } catch (error) {
+      setRenewalLedgerStatus(error instanceof Error ? error.message : '台账截图识别失败，请稍后重试。');
+    } finally {
+      setIsRecognizingRenewalLedger(false);
+    }
   };
 
   const handleProductChange = (index: number, field: string, value: string | number) => {
@@ -1178,6 +1265,58 @@ export default function App() {
                       </>
                     ) : (
                       <>
+                        <div className="md:col-span-2 rounded-2xl border border-blue-200 bg-blue-50/70 p-5">
+                          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                            <div>
+                              <div className="flex items-center gap-2 font-bold text-blue-950">
+                                <Camera className="h-5 w-5 text-blue-600" />
+                                台账截图智能填充
+                              </div>
+                              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
+                                上传包含表头和完整数据行的借用台账截图，可识别规格型号、序列号、客户、合同号、借用/归还日期、数量、部门、销售人员和备注。
+                              </p>
+                              <p className="mt-1 text-[11px] text-slate-500">识别时截图将发送至平台现有的腾讯云 OCR 服务，请确认图片内容允许上传。</p>
+                            </div>
+                            <label className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-all ${isRecognizingRenewalLedger ? 'cursor-wait bg-blue-400' : 'cursor-pointer bg-blue-600 hover:bg-blue-700'}`}>
+                              {isRecognizingRenewalLedger ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                              {isRecognizingRenewalLedger ? '正在识别' : '上传台账截图'}
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg"
+                                onChange={handleRenewalLedgerUpload}
+                                disabled={isRecognizingRenewalLedger}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
+                          {renewalLedgerStatus && (
+                            <div className={`mt-4 rounded-lg px-3 py-2 text-sm ${renewalLedgerStatus.startsWith('已填入') ? 'bg-emerald-50 text-emerald-700' : 'bg-white text-slate-600'}`}>
+                              {renewalLedgerStatus}
+                            </div>
+                          )}
+                          {renewalLedgerRows.length > 1 && (
+                            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                              {renewalLedgerRows.map((row, index) => (
+                                <button
+                                  key={`${row.contractNumber}-${row.serialNumber}-${index}`}
+                                  type="button"
+                                  onClick={() => applyRenewalLedgerRow(row)}
+                                  className="rounded-xl border border-blue-100 bg-white p-4 text-left transition-all hover:border-blue-400 hover:shadow-sm"
+                                >
+                                  <div className="flex items-start justify-between gap-3">
+                                    <span className="font-bold text-slate-800">{row.customerName || `第 ${index + 1} 条记录`}</span>
+                                    <span className="shrink-0 text-xs font-bold text-blue-600">填入此条</span>
+                                  </div>
+                                  <div className="mt-2 space-y-1 text-xs text-slate-500">
+                                    <div>{row.model || '未识别型号'} · {row.quantity || 1} 台</div>
+                                    <div className="font-mono">{row.contractNumber || '未识别合同号'}{row.serialNumber ? ` · ${row.serialNumber}` : ''}</div>
+                                    <div>{row.loanDate || row.transferDate || '未识别借用日期'} → {row.returnDate || '未识别归还日期'}</div>
+                                  </div>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                         <div>
                           <label className="block text-sm font-semibold text-slate-700 mb-1">原借用合同号 <span className="text-red-500">*</span></label>
                           <input type="text" value={data.originalContractNumber || ''} onChange={e => setData(prev => ({ ...prev, originalContractNumber: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none font-mono" placeholder="例如 FO26-A0828" />
@@ -1193,6 +1332,18 @@ export default function App() {
                         <div>
                           <label className="block text-sm font-semibold text-slate-700 mb-1">续借后到期日期 <span className="text-red-500">*</span></label>
                           <input type="date" value={data.renewalEndDate || ''} onChange={e => setData(prev => ({ ...prev, renewalEndDate: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-red-200 focus:ring-2 focus:ring-red-500 outline-none" />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-1">部门</label>
+                          <input type="text" value={data.renewalDepartment || ''} onChange={e => setData(prev => ({ ...prev, renewalDepartment: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="可由台账截图识别" />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-semibold text-slate-700 mb-1">销售人员</label>
+                          <input type="text" value={data.renewalSalesperson || ''} onChange={e => setData(prev => ({ ...prev, renewalSalesperson: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="可由台账截图识别" />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className="block text-sm font-semibold text-slate-700 mb-1">台账备注</label>
+                          <input type="text" value={data.renewalLedgerRemarks || ''} onChange={e => setData(prev => ({ ...prev, renewalLedgerRemarks: e.target.value }))} className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="可由台账截图识别，仍可手工修改" />
                         </div>
                       </>
                     )}

@@ -109,6 +109,12 @@ export interface ContractData {
   renewalIndustryOther?: string;
   /** 续借调研专用：应用场景描述 */
   renewalApplicationScene?: string;
+  /** 续借台账截图识别：所属部门 */
+  renewalDepartment?: string;
+  /** 续借台账截图识别：销售人员 */
+  renewalSalesperson?: string;
+  /** 续借台账截图识别：台账备注 */
+  renewalLedgerRemarks?: string;
 }
 
 function base64ToUint8Array(base64: string): Uint8Array {
